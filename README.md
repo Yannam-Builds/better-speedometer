@@ -1,12 +1,12 @@
-<p align="center">
+﻿<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
-    <img src=".github/assets/hero-light.svg" width="760" alt="Better Speedometer">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-telemetry-dark.svg">
+    <img src=".github/assets/banner-telemetry-light.svg" width="760" alt="Better Speedometer">
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/latest"><img src="https://img.shields.io/badge/download-1.0.0--rc3-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
+  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/download-v0.1.0-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
 </p>
 
 <p align="center">
@@ -17,11 +17,11 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#themes">Themes</a> ·
-  <a href="#settings">Settings</a> ·
-  <a href="#gear-and-rpm">Gear and RPM</a> ·
-  <a href="#build">Build</a> ·
+  <a href="#install">Install</a> Â·
+  <a href="#themes">Themes</a> Â·
+  <a href="#settings">Settings</a> Â·
+  <a href="#gear-and-rpm">Gear and RPM</a> Â·
+  <a href="#build">Build</a> Â·
   <a href="#credits">Credits</a>
 </p>
 
@@ -39,7 +39,7 @@ Better Speedometer replaces Kerosene's plain speed box with a speedometer that m
 ## Install
 
 1. Close the game.
-2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/latest) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
+2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/tag/v0.1.0) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
 3. Start the game and open **Kerosene > Better Speedometer**. It's on by default.
 
 Play in **windowed or borderless** mode: the speedometer is drawn in its own small window over the game, so exclusive fullscreen hides it.

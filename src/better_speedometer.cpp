@@ -155,7 +155,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "local.pranav.better-speedometer");
     snprintf(out->name, sizeof out->name, "Better Speedometer");
-    snprintf(out->version, sizeof out->version, "1.0.0-rc3");
+    snprintf(out->version, sizeof out->version, "0.1.0");
     return KEROSENE_OK;
 }
 
