@@ -7,9 +7,9 @@
 // gear index, +0xcc the wanted one, +0xd4 how many indices, +0xd8 / +0xdc the highest / lowest allowed,
 // +0xe4 the reverse index (-1 none), +0xe8 the first forward gear.
 //
-// Which gearbox is the player's: we look inside the player's vehicle object for a block (or a pointer to one)
-// shaped like a gearbox. The gear is then read straight from it. The engine speed is only passed to the update,
-// so a small hook on its entry copies the arguments when rcx is the player's gearbox, and jumps on.
+// Which gearbox is the player's: a small hook on the update's entry notes every gearbox with its engine speed.
+// The player's is the one whose engine speed, over its engaged gear's ratio, keeps a steady ratio to the player's
+// own speed while that speed changes. Its gear is then read from it, and the hook copies its engine speed.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -28,7 +28,7 @@ bool supported();                         // the game build and the code we rely
 bool attach();                            // installs the engine-speed hook; false if it couldn't (gear still works)
 void detach();
 // Once a frame from the game's thread, with the player's vehicle (the 16-byte script handle) or nullptr on foot.
-Reading update(const void* vehicleHandle);
+Reading update(const void* vehicleHandle, float speedMps);
 std::string describe();                   // for the menu: where things stand
 std::string takeLog();                    // a line for the log, or ""
 

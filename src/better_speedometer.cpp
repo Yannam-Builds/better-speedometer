@@ -99,7 +99,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.speed = std::isfinite(mps) && mps > 0 && mps < 500 ? mps * kPerMps[g_units] : 0;
             const float top = VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED(car);
             s.topSpeed = (std::isfinite(top) && top > 5 ? top * 1.1f : 70.f) * kPerMps[g_units];
-            const auto r = gearbox::update(&car);
+            const auto r = gearbox::update(&car, std::isfinite(mps) ? mps : 0.f);
             s.hasGear = r.found;
             s.gear = r.gear;
             s.hasRpm = r.hasRpm && g_dial == 0;
@@ -111,7 +111,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             }
         }
     }
-    if (!s.show) gearbox::update(nullptr);
+    if (!s.show) gearbox::update(nullptr, 0);
     g_last = s;
     speedfx::update(s);
 }

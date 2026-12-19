@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 #include "main.h"      // ViceHook: getGameBase, getGameVersion
@@ -170,7 +171,7 @@ struct Shared {
     volatile uint64_t count;       // +0x20 updates seen for the player's gearbox
     volatile uint32_t ringAt;      // +0x28 next slot in the ring (counts up)
     uint32_t pad[5];
-    volatile uint64_t ring[64];    // +0x40 every gearbox the game updated lately (each update, any vehicle)
+    struct Seen { volatile uint64_t box; volatile float throttle, speed; } ring[64];   // +0x40 every update, any vehicle
 };
 static_assert(offsetof(Shared, ring) == 0x40, "ring offset");
 uint8_t* g_thunk = nullptr;
@@ -194,8 +195,12 @@ bool buildThunk() {
     c.insert(c.end(), {0xB8, 0x01, 0x00, 0x00, 0x00});                                     // mov eax, 1
     c.insert(c.end(), {0xF0, 0x0F, 0xC1, 0x05}); ripTo(c, offsetof(Shared, ringAt), 0);   // lock xadd [ringAt], eax
     c.insert(c.end(), {0x83, 0xE0, 0x3F});                                                 // and eax, 63
+    c.insert(c.end(), {0xC1, 0xE0, 0x04});                                                 // shl eax, 4
     c.insert(c.end(), {0x4C, 0x8D, 0x1D}); ripTo(c, offsetof(Shared, ring), 0);           // lea r11, [ring]
-    c.insert(c.end(), {0x49, 0x89, 0x0C, 0xC3});                                           // mov [r11+rax*8], rcx
+    c.insert(c.end(), {0x49, 0x89, 0x0C, 0x03});                                           // mov [r11+rax], rcx
+    c.insert(c.end(), {0xF3, 0x41, 0x0F, 0x11, 0x4C, 0x03, 0x08});                         // movss [r11+rax+8], xmm1
+    c.insert(c.end(), {0x44, 0x8B, 0x54, 0x24, 0x28});                                     // mov r10d, [rsp+28h]
+    c.insert(c.end(), {0x45, 0x89, 0x54, 0x03, 0x0C});                                     // mov [r11+rax+0Ch], r10d
     c.insert(c.end(), {0x48, 0x3B, 0x0D}); ripTo(c, offsetof(Shared, player), 0);       // cmp rcx, [player]
     c.insert(c.end(), {0x75, 0x00}); const size_t jne = c.size() - 1;                    // jne skip
     c.insert(c.end(), {0xF3, 0x0F, 0x11, 0x0D}); ripTo(c, offsetof(Shared, throttle), 0);  // movss [throttle], xmm1
@@ -219,7 +224,7 @@ std::string hex(uint32_t v) { char b[16]; snprintf(b, sizeof b, "%x", v); return
 std::vector<uint64_t> recentSet() {
     std::vector<uint64_t> v;
     if (!g_shared) return v;
-    for (auto p : g_shared->ring) if (p) v.push_back(p);
+    for (auto& e : g_shared->ring) { const uint64_t b = e.box; if (b) v.push_back(b); }
     std::sort(v.begin(), v.end());
     v.erase(std::unique(v.begin(), v.end()), v.end());
     return v;
@@ -261,6 +266,49 @@ bool matchStep(uintptr_t vehicle) {
     }
     if (m.o + 8 > std::min(span, 0x2000u)) m.stage = 2;   // nothing: the timeout reports it
     return false;
+}
+
+// Finding the player's gearbox without knowing where the vehicle keeps it: the engine speed the game hands each
+// gearbox, over its engaged gear's ratio, moves in step with that vehicle's road speed. For the player's gearbox
+// that number keeps a steady ratio to the player's speed while the speed changes; for every other one it doesn't.
+struct Cand { double mean = 0, dev = 0; int n = 0; float lo = 1e9f, hi = 0; ULONGLONG last = 0; };
+std::map<uint64_t, Cand> g_cands;
+std::map<uintptr_t, uint64_t> g_known;     // vehicles driven this session -> their gearbox
+ULONGLONG g_lookingSince = 0;
+bool g_reported = false;
+
+bool identify(float speedMps) {
+    if (!g_shared || speedMps < 3) return false;
+    std::map<uint64_t, float> latest;          // gearbox -> engine speed (rad/s) in its last update
+    for (auto& e : g_shared->ring) { const uint64_t b = e.box; const float sp = e.speed; if (b) latest[b] = sp; }
+    const ULONGLONG now = GetTickCount64();
+    for (auto& [box, engine] : latest) {
+        Box x;
+        if (!std::isfinite(engine) || engine < 30 || !loose(uintptr_t(box), x)) continue;
+        if (x.engaged != x.wanted || x.engaged < x.first || x.engaged == x.reverse) continue;   // shifting / reverse
+        float ratio = 0;
+        if (!rd(uintptr_t(x.ratios) + 4u * unsigned(x.engaged), ratio) || !(ratio > .2f && ratio < 12)) continue;
+        const double q = engine / ratio / speedMps;
+        auto& c = g_cands[box];
+        if (c.n == 0 || now - c.last > 500) c = Cand{q, 0, 0, speedMps, speedMps, now};   // fresh, or a gap: start over
+        const double d = std::fabs(q - c.mean) / c.mean;
+        c.mean += (q - c.mean) * .12;
+        c.dev += (d - c.dev) * .12;
+        c.lo = std::min(c.lo, speedMps);
+        c.hi = std::max(c.hi, speedMps);
+        c.last = now;
+        ++c.n;
+    }
+    uint64_t best = 0;
+    double bestDev = 1;
+    for (auto& [box, c] : g_cands) {
+        if (now - c.last > 300 || c.n < 45) continue;            // about three quarters of a second of samples
+        if (c.hi - c.lo < std::max(2.f, c.lo * .15f)) continue;  // your speed has to have changed meanwhile
+        if (c.dev < .025 && c.dev < bestDev) { bestDev = c.dev; best = box; }
+    }
+    if (!best) return false;
+    g_box = uintptr_t(best);
+    return true;
 }
 
 Reading g_last;
@@ -308,7 +356,7 @@ void detach() {
     // the thunk stays allocated: a thread may still be leaving it
 }
 
-Reading update(const void* handle) {
+Reading update(const void* handle, float speedMps) {
     Reading r;
     if (!handle || !supported()) {
         g_vehicle = g_box = 0;
@@ -323,44 +371,36 @@ Reading update(const void* handle) {
     }
     if (!vehicle) { snprintf(g_state, sizeof g_state, "vehicle not readable"); return r; }
 
-    if (vehicle != g_vehicle) {   // a new vehicle: the known layout first, else look for it
+    if (vehicle != g_vehicle) {   // a new vehicle: one we've driven this session, else find it again
         g_vehicle = vehicle;
         g_box = 0;
+        g_cands.clear();
+        g_lookingSince = GetTickCount64();
+        g_reported = false;
+        auto it = g_known.find(vehicle);
         Box x;
-        if (g_place.kind >= 0) {
-            const uintptr_t b = follow(vehicle, g_place);
-            if (b && (recent(b) || boxAt(b, x))) g_box = b;
-        }
-        g_match = {};
-        if (!g_box) { g_match.vehicle = vehicle; g_match.started = GetTickCount64(); startSearch(vehicle); }
-        else g_search = {};
+        if (it != g_known.end() && recent(it->second) && loose(it->second, x)) g_box = it->second;
     }
-    if (!g_box && g_match.vehicle == vehicle) {
-        snprintf(g_state, sizeof g_state, "looking for the gearbox...");
-        // With the hook on: find, inside the vehicle, a pointer to one of the gearboxes the game is updating.
-        if (g_hooked && matchStep(vehicle)) {
-            g_box = follow(vehicle, g_place);
+    if (!g_box) {
+        if (!g_hooked) { snprintf(g_state, sizeof g_state, "speed only (engine speed hook off)"); return r; }
+        if (identify(speedMps)) {
+            g_known[vehicle] = g_box;
             Box x{};
             loose(g_box, x);
             float ratios[16]{};
             rdBytes(x.ratios, ratios, sizeof(float) * std::clamp(x.count, 0, 16));
-            note("gearbox %s +0x%x%s: indices %d, reverse %d, first %d, engaged %d, highest %d, lowest %d, ratios %.2f %.2f %.2f %.2f",
-                 kindName(g_place.kind), g_place.o, g_place.kind == 2 ? (" +0x" + hex(g_place.k)).c_str() : "",
-                 x.count, x.reverse, x.first, x.engaged, x.highest, x.lowest, ratios[0], ratios[1], ratios[2], ratios[3]);
-        } else if (!g_hooked && g_search.vehicle == vehicle && g_search.stage < 2 && searchStep(2500)) {
-            // No hook: recognise a gearbox by its shape alone.
-            if (!g_search.hits.empty()) {
-                g_place = g_search.hits.front();
-                g_box = follow(vehicle, g_place);
-                note("gearbox (by shape) %s +0x%x", kindName(g_place.kind), g_place.o);
+            note("found this vehicle's gearbox from its engine speed against your speed: indices %d, reverse %d, first %d, "
+                 "engaged %d, ratios %.2f %.2f %.2f %.2f %.2f", x.count, x.reverse, x.first, x.engaged,
+                 ratios[0], ratios[1], ratios[2], ratios[3], ratios[4]);
+        } else {
+            snprintf(g_state, sizeof g_state, speedMps < 3 ? "drive off to find the gearbox (speed only for now)"
+                                                           : "finding the gearbox... (speed only for now)");
+            if (!g_reported && GetTickCount64() - g_lookingSince > 30000) {
+                g_reported = true;
+                note("no gearbox matched this vehicle after 30 s (%u gearboxes updating nearby): electric, or not found",
+                     unsigned(recentSet().size()));
             }
-            g_match.vehicle = 0;
-        }
-        if (!g_box && g_match.vehicle == vehicle && GetTickCount64() - g_match.started > 4000) {
-            g_match.vehicle = 0;
-            ++g_missed;
-            note("no gearbox found in this vehicle (%u gearboxes updating nearby): speed only", unsigned(recentSet().size()));
-            snprintf(g_state, sizeof g_state, "speed only (no gearbox in this vehicle)");
+            return r;
         }
     }
     if (!g_box) return r;
