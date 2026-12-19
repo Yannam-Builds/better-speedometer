@@ -42,4 +42,9 @@ std::vector<std::string> takeLog();
 // Draws reference sheets (4 states x analog/digital) for one theme into a PNG. For design checks; no window needed.
 bool renderSheet(int theme, const wchar_t* pngPath, std::string* error = nullptr);
 
+// Records all four themes side by side in one style as numbered PNG frames (frame-0000.png ...), driven by `drive`
+// (the State at time t). For the README's animation; no window needed.
+bool recordGrid(int style, double seconds, int fps, float scale, State (*drive)(double t), const wchar_t* folder,
+                std::string* error = nullptr);
+
 }  // namespace speedfx

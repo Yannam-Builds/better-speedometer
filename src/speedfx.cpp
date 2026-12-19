@@ -242,7 +242,8 @@ struct Motion {
             int delta = ((digit - now) % 10 + 10) % 10;
             if (delta > 5) delta -= 10;
             roll[p].target += float(delta);
-            roll[p].step(dt, 520, 38);
+            if (p == 0) roll[p].reset(roll[p].target);   // the ones change too fast to roll: they snap
+            else roll[p].step(dt, 900, 58);              // tens and hundreds roll, quickly
             sig[p].target = p == 0 || v >= d ? 1.f : 0.f;
             sig[p].step(dt, 190, 26);
         }
@@ -429,8 +430,13 @@ class Painter {
     // ---- speed digits: fixed cells, right-aligned, each one rolls; leading zeros fade to ghosts (or away) ----
     void digits(IDWriteTextFormat* f, const Look& look, const Motion& m, float right, float baseline, float ghost) {
         const auto& zero = text(f, L"0");
-        const float cw = zero.w * .98f, rise = zero.h * .42f;
+        const float size = f->GetFontSize();
+        const float cw = zero.w * .98f;
+        const float top = baseline - size * .80f, bottom = baseline + size * .07f;   // the digits' window
+        const float travel = bottom - top;                                            // a full roll leaves it
         setT(Matrix3x2F::Skew(-look.skew, 0, Point2F(right, baseline)));
+        // an odometer window: rolling digits show only inside the number's own line
+        dc->PushAxisAlignedClip(RectF(right - 3 * cw - size * .3f, top, right + size * .3f, bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         for (int p = 0; p < 3; ++p) {
             const float x = right - (p + 1) * cw;
             const float present = mix(ghost, 1, unit(m.sig[p].x));
@@ -440,10 +446,11 @@ class Painter {
             const float lo = std::floor(pos), frac = pos - lo;
             const int a = ((int(lo) % 10) + 10) % 10, b = (a + 1) % 10;
             const auto colour = [&](float vis) { return blend(0x8A8B92, kWhite, tint, present * vis); };
-            // digit `a` slides up and out as `b` rises in from below
-            if (frac < .999f) put(text(f, std::to_wstring(a)), x, baseline - frac * rise, colour(1 - easeOut(frac)));
-            if (frac > .001f) put(text(f, std::to_wstring(b)), x, baseline + (1 - frac) * rise, colour(easeOut(frac)));
+            // digit `a` rolls up out of the window as `b` rolls in from below
+            if (frac < .999f) put(text(f, std::to_wstring(a)), x, baseline - frac * travel, colour(1 - .6f * frac));
+            if (frac > .001f) put(text(f, std::to_wstring(b)), x, baseline + (1 - frac) * travel, colour(.4f + .6f * frac));
         }
+        dc->PopAxisAlignedClip();
         setT(Matrix3x2F::Identity());
     }
 
@@ -1100,6 +1107,94 @@ bool renderSheet(int theme, const wchar_t* pngPath, std::string* error) {
         readback->Unmap();
         check(frame->Commit(), "Commit frame");
         check(enc->Commit(), "Commit PNG");
+        painter.release();
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+
+bool recordGrid(int style, double seconds, int fps, float scale, State (*drive)(double), const wchar_t* folder, std::string* error) {
+    try {
+        const float boxW = style == Digital ? digitalW : analogW, boxH = style == Digital ? digitalH : analogH;
+        const float cellW = boxW * scale, gap = 18 * scale;
+        const UINT W = UINT(std::ceil(4 * cellW + 3 * gap + 2 * gap)), H = UINT(std::ceil(boxH * scale + 2 * gap));
+        ComPtr<ID3D11Device> d3d;
+        ComPtr<ID3D11DeviceContext> imm;
+        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, &imm)))
+            check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, &imm), "Create D3D11 device");
+        ComPtr<IDXGIDevice> dxgi;
+        check(d3d.As(&dxgi), "Query DXGI");
+        ComPtr<ID2D1Factory1> factory;
+        check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()), "Create D2D factory");
+        ComPtr<ID2D1Device> device;
+        check(factory->CreateDevice(dxgi.Get(), &device), "Create D2D device");
+        ComPtr<ID2D1DeviceContext> dc;
+        check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc), "Create D2D context");
+        const auto fmt = PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+        ComPtr<ID2D1Bitmap1> canvas, readback;
+        auto p1 = BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, fmt);
+        check(dc->CreateBitmap(SizeU(W, H), nullptr, 0, &p1, &canvas), "Create canvas");
+        auto p2 = BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, fmt);
+        check(dc->CreateBitmap(SizeU(W, H), nullptr, 0, &p2, &readback), "Create readback");
+        ComPtr<IDWriteFactory> write;
+        check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(write.GetAddressOf())), "Create DirectWrite");
+        ComPtr<IWICImagingFactory> wic;
+        check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)), "Create WIC");
+        Painter painter;
+        painter.init(dc.Get(), factory.Get(), write.Get());
+        dc->SetTarget(canvas.Get());
+        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        ComPtr<ID2D1LinearGradientBrush> sky;
+        {
+            const D2D1_GRADIENT_STOP stops[] = {{0, ColorF(0x2A2D36)}, {1, ColorF(0x15161A)}};
+            ComPtr<ID2D1GradientStopCollection> coll;
+            check(dc->CreateGradientStopCollection(stops, 2, &coll), "Background stops");
+            check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties(Point2F(0, 0), Point2F(0, float(H))), coll.Get(), &sky), "Background");
+        }
+        Motion m;
+        State first = drive(0);
+        first.show = false;
+        m.settle(first);
+        const int frames = int(seconds * fps);
+        for (int f = 0; f < frames; ++f) {
+            State s = drive(double(f) / fps);
+            s.style = style;
+            m.step(s, 1.0 / fps);
+            dc->BeginDraw();
+            dc->SetTransform(Matrix3x2F::Identity());
+            dc->FillRectangle(RectF(0, 0, float(W), float(H)), sky.Get());
+            for (int t = 0; t < ThemeCount; ++t) {
+                State one = s;
+                one.theme = t;
+                const float x = gap + t * (cellW + gap);
+                painter.paint(one, m, Matrix3x2F::Scale(scale, scale) * Matrix3x2F::Translation(x, gap));
+            }
+            check(dc->EndDraw(), "Draw frame");
+            check(readback->CopyFromBitmap(nullptr, canvas.Get(), nullptr), "Copy frame");
+            D2D1_MAPPED_RECT mapped{};
+            check(readback->Map(D2D1_MAP_OPTIONS_READ, &mapped), "Map frame");
+            wchar_t path[600];
+            swprintf(path, 600, L"%ls\\frame-%04d.png", folder, f);
+            ComPtr<IWICStream> stream;
+            check(wic->CreateStream(&stream), "Create stream");
+            check(stream->InitializeFromFilename(path, GENERIC_WRITE), "Open PNG");
+            ComPtr<IWICBitmapEncoder> enc;
+            check(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc), "PNG encoder");
+            check(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache), "Init encoder");
+            ComPtr<IWICBitmapFrameEncode> frame;
+            check(enc->CreateNewFrame(&frame, nullptr), "New frame");
+            check(frame->Initialize(nullptr), "Init frame");
+            check(frame->SetSize(W, H), "Frame size");
+            WICPixelFormatGUID pf = GUID_WICPixelFormat32bppPBGRA;
+            check(frame->SetPixelFormat(&pf), "Frame format");
+            check(frame->WritePixels(H, mapped.pitch, mapped.pitch * H, mapped.bits), "Write pixels");
+            readback->Unmap();
+            check(frame->Commit(), "Commit frame");
+            check(enc->Commit(), "Commit PNG");
+        }
         painter.release();
         return true;
     } catch (const std::exception& e) {
