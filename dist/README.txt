@@ -36,23 +36,16 @@ Placement
 Details
   Ignition Sweep    The needle sweeps to the top and back when you get in.
   Assist Labels     The small ABS / TCS / STM labels (decoration only).
-  Read Engine Speed A small hook on the game's gearbox update (see below).
   Reading           What it's getting from your vehicle right now.
 
 GEAR AND RPM
 ------------
 Game build 1.0.2.1 only. Every other build shows speed, with the dial following it.
 
-A new car starts on speed only. Drive off: within about a second of your speed
-changing, the speedometer works out which of the gearboxes the game is updating is
-yours, and the gear and RPM appear. Cars you've already driven this session show them
-straight away. Electric cars, boats and aircraft have no gearbox and stay on speed.
-
-How: a small hook on the game's gearbox update notes each gearbox's engine speed. Yours
-is the one whose engine speed, divided by its gear ratio, keeps step with your speed.
-The gearbox layout comes from jackonick's Manual-6 notes (GPL-3.0). Another mod that
-hooks the same function (Manual-6, for one) may not get along with this; turn off Read
-Engine Speed if you use one.
+Gear, engine speed, idle and redline are read straight from your vehicle's own engine
+and gearbox data the moment you get in. Nothing in the game is patched or hooked, so it
+works alongside Kerosene's Drivetrain & Sound and other gearbox mods. Electric cars,
+CVTs and anything without gears show RPM or speed without a gear.
 
 It hides in the pause menu, while loading, in character switches, on foot, and in
 Kerosene's clean mode.
@@ -64,5 +57,6 @@ The Reading line in the menu says whether it found your gearbox.
 
 CREDITS
 -------
-Gearbox research: jackonick (Manual-6). Hooking: MinHook by Tsuda Kageyu (BSD 2-clause,
-LICENSE-MinHook.txt). Runs on Kerosene and ViceHook.
+Where the game keeps a vehicle's engine and gearbox: Kerosene 0.14's Drivetrain & Sound
+(MIT; Daniel210191, with VIper's research) and jackonick's Manual-6 notes. Runs on
+Kerosene and ViceHook.

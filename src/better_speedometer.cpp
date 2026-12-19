@@ -1,6 +1,7 @@
 // Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
 // game: four looks (Apex, Night Sprint, Reference, Telemetry), analog or digital, with your car's real gear and
 // engine speed on game build 1.0.2.1 (speed alone on anything else, or in a vehicle without a gearbox).
+// Gear and RPM are read from the game's vehicle components (the path Kerosene 0.14's Drivetrain found); nothing is hooked.
 //
 // Build with build.bat, then copy BetterSpeedometer.asi next to Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -11,7 +12,6 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
-#include <thread>
 
 #include "natives.h"   // ViceHook SDK
 #include "gearbox.h"
@@ -82,12 +82,6 @@ void KEROSENE_CALL onTick(void*, double dt) {
         if (!g_started) { g_failed = true; logInfo("better speedometer: the dial couldn't start"); return; }
     }
     if (!speedfx::running()) { g_failed = true; return; }
-    if (g_hook && !g_hookTried && gearbox::supported()) {
-        // Installing the hook briefly pauses the game's threads: do it off the game's own thread.
-        g_hookTried = true;
-        std::thread([] { gearbox::attach(); }).detach();
-    }
-
     speedfx::State s;
     s.theme = g_theme; s.style = g_style; s.units = g_units;
     s.x = float(g_x); s.y = float(g_y); s.size = float(g_size);
@@ -134,10 +128,6 @@ void KEROSENE_CALL onAssists(void*, int32_t v) { g_assists = v != 0; }
 void KEROSENE_CALL onSweep(void*, int32_t v) { g_sweep = v != 0; }
 void KEROSENE_CALL onAccent(void*, int32_t v) { g_accent = std::clamp(v, 0, 8); g_previewUntil = g_clock + 4; }
 void KEROSENE_CALL onOpacity(void*, int32_t v) { g_opacity = std::clamp(v, 20, 100); g_previewUntil = g_clock + 3; }
-void KEROSENE_CALL onHook(void*, int32_t v) {
-    g_hook = v != 0;
-    if (!g_hook) { gearbox::detach(); g_hookTried = false; }
-}
 void KEROSENE_CALL onPlace(void*, int32_t v) {
     g_place = std::clamp(v, 0, 5);
     if (g_place < 5) {
@@ -186,7 +176,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&measure), 2);
     g_units = measure == 1 ? 0 : 1;
     api->item_set_saved(c, api->add_list(c, page, "Units", "Miles, kilometres per hour, or metres per second.", kUnits, 3, g_units, onUnits, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Dial Shows", "RPM when available: the needle and bar follow the engine (game build 1.0.2.1, vehicles with gears); speed otherwise. Always speed: the needle follows your speed.", kDials, 2, 0, onDial, nullptr), 1);
+    api->item_set_saved(c, api->add_list(c, page, "Dial Shows", "RPM when available: the needle and bar follow the engine (game build 1.0.2.1); speed otherwise. Always speed: the needle follows your speed.", kDials, 2, 0, onDial, nullptr), 1);
 
     api->item_set_saved(c, api->add_list(c, page, "Accent", "The red zone, gear ring and shift arc colour.", kAccents, 9, 0, onAccent, nullptr), 1);
     api->item_set_saved(c, api->add_int(c, page, "Opacity", "How solid the speedometer is over the game.", 100, 20, 100, 5, "%d%%", onOpacity, nullptr), 1);
@@ -203,7 +193,6 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->add_header(c, page, "Details");
     api->item_set_saved(c, api->add_toggle(c, page, "Ignition Sweep", "The needle sweeps to the top and back when you get in.", 1, onSweep, nullptr), 1);
     api->item_set_saved(c, api->add_toggle(c, page, "Assist Labels", "The small ABS / TCS / STM labels.", 1, onAssists, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Read Engine Speed", "A small hook on the game's gearbox update copies the engine speed (1.0.2.1 only). Off: the gear still shows, the dial follows speed.", 1, onHook, nullptr), 1);
     api->add_info(c, page, "Reading", "What the speedometer gets from your vehicle right now.", txtState, nullptr);
     return KEROSENE_OK;
 }

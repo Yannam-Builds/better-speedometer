@@ -1,15 +1,6 @@
-// The player's gearbox: gear, engine speed, idle and limiter, read from the game (build 1.0.2.1 only).
-//
-// What the game keeps (found by jackonick's Manual-6, GPL; this file is our own code): every vehicle with gears
-// has a gearbox object, updated each physics step by the function at RVA 0x5199c60 with rcx = the gearbox,
-// xmm1 = throttle, xmm2 / xmm3 = the engine's idle and top speed (rad/s) and the engine's speed now (rad/s) as
-// the fifth argument. In the gearbox: +0x28 the gear ratios (f32 each, reverse negative), +0xc4 the engaged
-// gear index, +0xcc the wanted one, +0xd4 how many indices, +0xd8 / +0xdc the highest / lowest allowed,
-// +0xe4 the reverse index (-1 none), +0xe8 the first forward gear.
-//
-// Which gearbox is the player's: a small hook on the update's entry notes every gearbox with its engine speed.
-// The player's is the one whose engine speed, over its engaged gear's ratio, keeps a steady ratio to the player's
-// own speed while that speed changes. Its gear is then read from it, and the hook copies its engine speed.
+// The player's gearbox and engine: gear, engine speed, idle and redline, read from the game's own vehicle
+// components (build 1.0.2.1 only; speed alone anywhere else). Read-only: nothing is patched or hooked.
+// The component path comes from Kerosene 0.14's Drivetrain & Sound (MIT); see gearbox.cpp.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -25,7 +16,7 @@ struct Reading {
 };
 
 bool supported();                         // the game build and the code we rely on match
-bool attach();                            // installs the engine-speed hook; false if it couldn't (gear still works)
+bool attach();                            // kept for the add-on's start-up; nothing to install
 void detach();
 // Once a frame from the game's thread, with the player's vehicle (the 16-byte script handle) or nullptr on foot.
 Reading update(const void* vehicleHandle, float speedMps);
