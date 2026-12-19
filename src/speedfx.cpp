@@ -172,7 +172,7 @@ Scale scaleOf(const State& s) {
 
 // ---- the animated values -----------------------------------------------------------------------------------------------
 struct Motion {
-    Spring needle, speed, entry, red, limiter;
+    Spring needle, speed, entry, red, limiter, badge;   // badge: the gear circle, 0 when there's no gear
     std::array<Spring, 3> roll{}, sig{};      // per digit place: rolling position (unwrapped), and how present it is
     std::array<float, kSegs> seg{};           // RPM bar segments, lit 0..1 (they fall slowly: a trail)
     float peak = 0, peakAge = 9;
@@ -192,6 +192,7 @@ struct Motion {
             sig[p].reset(p == 0 || v >= d ? 1.f : 0.f);
         }
         red.reset(k.rpm && s.rpm >= s.redlineRpm ? 1.f : 0.f);
+        badge.reset(s.hasGear ? 1.f : 0.f);
         limiter.reset(0);
         entry.reset(s.show ? 1.f : 0.f);
         for (int i = 0; i < kSegs; ++i) seg[i] = unit(k.value * kSegs - i);
@@ -224,6 +225,8 @@ struct Motion {
         limiter.step(dt, 300, 30);
         red.target = k.rpm ? (s.rpm >= s.redlineRpm ? 1.f : 0.f) : (k.value > .92f ? 1.f : 0.f);
         red.step(dt, 170, 22);
+        badge.target = s.hasGear ? 1.f : 0.f;
+        badge.step(dt, 200, 26);
 
         // Speed: smoothed, then each digit rolls to its new value like a slot.
         speed.target = std::max(0.f, s.speed);
@@ -256,7 +259,7 @@ struct Motion {
     }
 
     bool busy(const State& s) const {
-        if (entry.active() || needle.active() || speed.active() || red.active() || limiter.active()) return true;
+        if (entry.active() || needle.active() || speed.active() || red.active() || limiter.active() || badge.active()) return true;
         for (int p = 0; p < 3; ++p) if (roll[p].active() || sig[p].active()) return true;
         if (shiftAge < 1.2f || ignAge < 1.4f || limiter.x > 0) return true;
         const float fill = needle.x * kSegs;
@@ -374,6 +377,11 @@ class Painter {
 
     // ---- the gear badge, shared by both styles ----
     void badge(const Look& look, const State& s, const Motion& m, D2D1_POINT_2F c, float r, int theme) {
+        const float shown = unit(m.badge.x);
+        if (shown <= .01f) return;
+        struct Fade { float& a; float keep; ~Fade() { a = keep; } } fade{alpha, alpha};
+        alpha *= shown;
+        r *= mix(.6f, 1.f, easeOut(shown));
         const float red = unit(m.red.x);
         if (look.sketchBadge) {   // two loose rings drifting round, as in the Night Sprint references
             const float spin = float(m.t * 14);
@@ -390,7 +398,7 @@ class Painter {
             const float len = mix(300, 24, e);
             arc(c, r + 7, startA, startA - m.shiftDir * len, 1.7f, rgba(kPink, (1 - m.shiftAge / .8f) * .95f));
         }
-        if (!s.hasGear) return;
+        // (with no gear any more the last one fades out with the circle)
         // the old gear: shrinks into the top left and fades
         if (m.shiftAge < 1.1f && m.oldGear != m.gear) {
             const float e = easeOut(m.shiftAge / .22f);
@@ -505,10 +513,15 @@ class Painter {
         // needle: from the badge's edge to the marks, a soft glow under it
         {
             const float ang = angleOf(needle);
-            const auto from = at(c, 27, ang), to = at(c, R - 4, ang);
+            const float hub = unit(m.badge.x);
+            const auto from = at(c, mix(9, 27, hub), ang), to = at(c, R - 4, ang);
             line(from, to, 6, rgba(kWhite, .07f), true);
             line(from, to, 2.1f, rgba(kWhite, .96f), true);
             disc(to, 1.6f, rgba(kWhite, 1));
+            if (hub < .99f) {   // no gear circle: a small hub where the needle turns
+                ring(c, 5.5f, 1.2f, rgba(kWhite, .55f * (1 - hub)));
+                disc(c, 2.2f, rgba(kPink, .9f * (1 - hub)));
+            }
         }
         badge(look, s, m, c, 24, theme);
 
