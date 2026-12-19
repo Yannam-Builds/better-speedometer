@@ -1,4 +1,4 @@
-// Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
+﻿// Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
 // game: four looks (Apex, Night Sprint, Reference, Telemetry), analog or digital, with your car's real gear and
 // engine speed on game build 1.0.2.1 (speed alone on anything else, or in a vehicle without a gearbox).
 // Gear and RPM are read from the game's vehicle components (the path Kerosene 0.14's Drivetrain found); nothing is hooked.
@@ -155,7 +155,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "local.pranav.better-speedometer");
     snprintf(out->name, sizeof out->name, "Better Speedometer");
-    snprintf(out->version, sizeof out->version, "1.0.0-rc2");
+    snprintf(out->version, sizeof out->version, "1.0.0-rc3");
     return KEROSENE_OK;
 }
 
