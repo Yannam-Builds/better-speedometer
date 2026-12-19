@@ -4,12 +4,14 @@
 //
 // Build with build.bat, then copy BetterSpeedometer.asi next to Kerosene.asi in the mods folder.
 #define NOMINMAX
+#include <windows.h>
 #include "kerosene_addon.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <thread>
 
 #include "natives.h"   // ViceHook SDK
 #include "gearbox.h"
@@ -24,10 +26,12 @@ const float kPerMps[] = {2.2369363f, 3.6f, 1.f};
 const char* const kPlaces[] = {"Bottom Right", "Bottom Centre", "Bottom Left", "Top Right", "Top Left", "Custom"};
 const int kPlaceX[] = {97, 50, 3, 97, 3}, kPlaceY[] = {95, 97, 80, 5, 5};
 const char* const kDials[] = {"RPM when available", "Always speed"};
+const char* const kAccents[] = {"Pink", "Red", "Orange", "Gold", "Lime", "Cyan", "Blue", "Purple", "White"};
+const unsigned kAccentRgb[] = {0xFF2D7A, 0xFF3B3B, 0xFF7A1A, 0xFFC531, 0x9BEA3A, 0x29D7FF, 0x4C7DFF, 0xB15CFF, 0xEDEDF2};
 
 const KeroseneApiV1* g_api = nullptr;
 bool g_on = true, g_assists = true, g_sweep = true, g_hook = true;
-int g_style = 0, g_theme = 0, g_units = 1, g_place = 0, g_x = 97, g_y = 95, g_size = 100, g_dial = 0;
+int g_style = 0, g_theme = 0, g_units = 1, g_place = 0, g_x = 97, g_y = 95, g_size = 100, g_dial = 0, g_accent = 0, g_opacity = 100;
 KeroItem g_xItem = 0, g_yItem = 0;
 bool g_started = false, g_failed = false, g_hookTried = false;
 double g_clock = 0, g_previewUntil = 0;
@@ -78,12 +82,17 @@ void KEROSENE_CALL onTick(void*, double dt) {
         if (!g_started) { g_failed = true; logInfo("better speedometer: the dial couldn't start"); return; }
     }
     if (!speedfx::running()) { g_failed = true; return; }
-    if (g_hook && !g_hookTried && gearbox::supported()) { g_hookTried = true; gearbox::attach(); }
+    if (g_hook && !g_hookTried && gearbox::supported()) {
+        // Installing the hook briefly pauses the game's threads: do it off the game's own thread.
+        g_hookTried = true;
+        std::thread([] { gearbox::attach(); }).detach();
+    }
 
     speedfx::State s;
     s.theme = g_theme; s.style = g_style; s.units = g_units;
     s.x = float(g_x); s.y = float(g_y); s.size = float(g_size);
     s.assists = g_assists; s.sweep = g_sweep;
+    s.accent = kAccentRgb[g_accent]; s.opacity = g_opacity / 100.f;
 
     const bool preview = g_clock < g_previewUntil;
     const Entity ped = PLAYER::PLAYER_PED_ID();
@@ -91,7 +100,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
     if (preview) {
         s.show = true;
         previewValues(s, 6 - (g_previewUntil - g_clock));
-    } else if (seated && !cleanMode() && !CAM::IS_SCREEN_FADED_OUT()) {
+    } else if (seated && !cleanMode() && !CAM::IS_SCREEN_FADED_OUT() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()) {
         const Entity car = PED::GET_VEHICLE_PED_IS_USING(ped, FALSE);
         if (car.valid() && ENTITY::DOES_ENTITY_EXIST(car)) {
             const float mps = ENTITY::GET_ENTITY_SPEED(car);
@@ -123,6 +132,8 @@ void KEROSENE_CALL onUnits(void*, int32_t v) { g_units = std::clamp(v, 0, 2); }
 void KEROSENE_CALL onDial(void*, int32_t v) { g_dial = std::clamp(v, 0, 1); }
 void KEROSENE_CALL onAssists(void*, int32_t v) { g_assists = v != 0; }
 void KEROSENE_CALL onSweep(void*, int32_t v) { g_sweep = v != 0; }
+void KEROSENE_CALL onAccent(void*, int32_t v) { g_accent = std::clamp(v, 0, 8); g_previewUntil = g_clock + 4; }
+void KEROSENE_CALL onOpacity(void*, int32_t v) { g_opacity = std::clamp(v, 20, 100); g_previewUntil = g_clock + 3; }
 void KEROSENE_CALL onHook(void*, int32_t v) {
     g_hook = v != 0;
     if (!g_hook) { gearbox::detach(); g_hookTried = false; }
@@ -154,7 +165,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "local.pranav.better-speedometer");
     snprintf(out->name, sizeof out->name, "Better Speedometer");
-    snprintf(out->version, sizeof out->version, "0.1.0-rc1");
+    snprintf(out->version, sizeof out->version, "1.0.0-rc2");
     return KEROSENE_OK;
 }
 
@@ -171,8 +182,14 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->item_set_saved(c, api->add_toggle(c, page, "Enabled", "Shows the speedometer whenever you're in a vehicle. Windowed or borderless mode: it's drawn in its own window over the game.", 1, onOn, nullptr), 1);
     api->item_set_saved(c, api->add_list(c, page, "Style", "Analog: a dial with a needle and the speed beside it. Digital: big numbers and an RPM bar.", kStyles, 2, 0, onStyle, nullptr), 1);
     api->item_set_saved(c, api->add_list(c, page, "Theme", "Apex: hairline ticks. Night Sprint: heavy dashes, rings drifting round the gear. Reference: one clean ring. Telemetry: a silver ring that lights up to the needle.", kThemes, 4, 0, onTheme, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Units", "Miles, kilometres per hour, or metres per second.", kUnits, 3, 1, onUnits, nullptr), 1);
+    DWORD measure = 0;   // 1 = US system: start on MPH there (only until you pick one)
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&measure), 2);
+    g_units = measure == 1 ? 0 : 1;
+    api->item_set_saved(c, api->add_list(c, page, "Units", "Miles, kilometres per hour, or metres per second.", kUnits, 3, g_units, onUnits, nullptr), 1);
     api->item_set_saved(c, api->add_list(c, page, "Dial Shows", "RPM when available: the needle and bar follow the engine (game build 1.0.2.1, vehicles with gears); speed otherwise. Always speed: the needle follows your speed.", kDials, 2, 0, onDial, nullptr), 1);
+
+    api->item_set_saved(c, api->add_list(c, page, "Accent", "The red zone, gear ring and shift arc colour.", kAccents, 9, 0, onAccent, nullptr), 1);
+    api->item_set_saved(c, api->add_int(c, page, "Opacity", "How solid the speedometer is over the game.", 100, 20, 100, 5, "%d%%", onOpacity, nullptr), 1);
 
     api->add_header(c, page, "Placement");
     api->item_set_saved(c, api->add_list(c, page, "Position", "Where it sits. Custom keeps your own X and Y below.", kPlaces, 6, 0, onPlace, nullptr), 1);

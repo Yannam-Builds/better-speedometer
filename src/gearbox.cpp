@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "main.h"      // ViceHook: getGameBase, getGameVersion
@@ -107,6 +108,7 @@ Place g_place;              // the layout found (the same for every vehicle of a
 uintptr_t g_vehicle = 0, g_box = 0;
 int g_missed = 0;           // vehicles where nothing was found
 std::string g_log;
+std::mutex g_logLock;   // the hook is installed from another thread, which logs too
 char g_state[160] = "not in a vehicle";
 
 void note(const char* fmt, ...) {
@@ -115,6 +117,7 @@ void note(const char* fmt, ...) {
     va_start(a, fmt);
     vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
+    std::lock_guard<std::mutex> guard(g_logLock);
     if (!g_log.empty()) g_log += "\n";
     g_log += std::string("better speedometer: ") + line;
 }
@@ -176,7 +179,7 @@ struct Shared {
 static_assert(offsetof(Shared, ring) == 0x40, "ring offset");
 uint8_t* g_thunk = nullptr;
 Shared* g_shared = nullptr;
-bool g_hooked = false;
+std::atomic<bool> g_hooked{false};
 uint64_t g_lastCount = 0;
 ULONGLONG g_countAt = 0;
 
@@ -274,7 +277,7 @@ bool matchStep(uintptr_t vehicle) {
 struct Cand { double mean = 0, dev = 0; int n = 0; float lo = 1e9f, hi = 0; ULONGLONG last = 0; };
 std::map<uint64_t, Cand> g_cands;
 std::map<uintptr_t, uint64_t> g_known;     // vehicles driven this session -> their gearbox
-ULONGLONG g_lookingSince = 0;
+ULONGLONG g_lookingSince = 0, g_movingMs = 0;   // moving time spent looking in this vehicle
 bool g_reported = false;
 
 bool identify(float speedMps) {
@@ -376,13 +379,14 @@ Reading update(const void* handle, float speedMps) {
         g_box = 0;
         g_cands.clear();
         g_lookingSince = GetTickCount64();
+        g_movingMs = 0;
         g_reported = false;
         auto it = g_known.find(vehicle);
         Box x;
         if (it != g_known.end() && recent(it->second) && loose(it->second, x)) g_box = it->second;
     }
     if (!g_box) {
-        if (!g_hooked) { snprintf(g_state, sizeof g_state, "speed only (engine speed hook off)"); return r; }
+        if (!g_hooked) { snprintf(g_state, sizeof g_state, "speed only (engine speed hook off or starting)"); return r; }
         if (identify(speedMps)) {
             g_known[vehicle] = g_box;
             Box x{};
@@ -395,9 +399,13 @@ Reading update(const void* handle, float speedMps) {
         } else {
             snprintf(g_state, sizeof g_state, speedMps < 3 ? "drive off to find the gearbox (speed only for now)"
                                                            : "finding the gearbox... (speed only for now)");
-            if (!g_reported && GetTickCount64() - g_lookingSince > 30000) {
+            static ULONGLONG lastFrame = 0;
+            const ULONGLONG nowMs = GetTickCount64();
+            if (speedMps >= 3 && lastFrame) g_movingMs += std::min<ULONGLONG>(nowMs - lastFrame, 200);
+            lastFrame = nowMs;
+            if (!g_reported && g_movingMs > 30000) {
                 g_reported = true;
-                note("no gearbox matched this vehicle after 30 s (%u gearboxes updating nearby): electric, or not found",
+                note("no gearbox matched this vehicle after 30 s of driving (%u gearboxes updating nearby): electric, or not found",
                      unsigned(recentSet().size()));
             }
             return r;
@@ -443,6 +451,6 @@ Reading update(const void* handle, float speedMps) {
 }
 
 std::string describe() { return g_state; }
-std::string takeLog() { std::string s; s.swap(g_log); return s; }
+std::string takeLog() { std::lock_guard<std::mutex> guard(g_logLock); std::string s; s.swap(g_log); return s; }
 
 }  // namespace gearbox

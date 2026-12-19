@@ -27,6 +27,8 @@ struct State {
     bool abs = false, tcs = false, stm = false;
     bool assists = true;        // draw the ABS / TCS / STM labels
     bool sweep = true;          // needle sweep when the dial comes on
+    unsigned accent = 0xFF2D7A; // red zone, gear ring and shift arc colour (0xRRGGBB)
+    float opacity = 1;          // 0.1 .. 1
     float x = 100, y = 100;     // percent of the free space in the game window
     float size = 100;           // percent
 };

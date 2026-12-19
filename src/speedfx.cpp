@@ -91,6 +91,10 @@ float mix(float a, float b, float t) { return a + (b - a) * t; }
 float easeOut(float t) { t = unit(t); return 1 - (1 - t) * (1 - t) * (1 - t); }
 float easeInOut(float t) { t = unit(t); return t < .5f ? 4 * t * t * t : 1 - std::pow(-2 * t + 2, 3.f) / 2; }
 D2D1_COLOR_F rgba(unsigned rgb, float a) { return ColorF(rgb, unit(a)); }
+unsigned darken(unsigned rgb, float t) {   // toward near-black by t
+    auto ch = [&](int sh) { return unsigned(std::lround(((rgb >> sh) & 255) * (1 - t) + 18 * t)) << sh; };
+    return ch(16) | ch(8) | ch(0);
+}
 D2D1_COLOR_F blend(unsigned a, unsigned b, float t, float alpha) {
     auto ca = ColorF(a), cb = ColorF(b);
     return ColorF(mix(ca.r, cb.r, t), mix(ca.g, cb.g, t), mix(ca.b, cb.b, t), unit(alpha));
@@ -286,6 +290,7 @@ class Painter {
     std::map<std::pair<IDWriteTextFormat*, std::wstring>, Text> texts;
     D2D1_MATRIX_3X2_F base = Matrix3x2F::Identity();
     float alpha = 1;
+    unsigned pink = kPink, maroon = kMaroon, pinkDim = 0x7A2045;   // the accent colour and its dark shades
 
     ComPtr<IDWriteTextFormat> format(const wchar_t* family, DWRITE_FONT_WEIGHT w, DWRITE_FONT_STRETCH s, float size) {
         ComPtr<IDWriteTextFormat> f;
@@ -385,18 +390,18 @@ class Painter {
         const float red = unit(m.red.x);
         if (look.sketchBadge) {   // two loose rings drifting round, as in the Night Sprint references
             const float spin = float(m.t * 14);
-            arc(Point2F(c.x - 1.5f, c.y + 1), r + 4.5f, 200 + spin, 330 + spin, 1.1f, rgba(kPink, .55f));
-            arc(Point2F(c.x + 1.5f, c.y - 1), r + 3.5f, 20 - spin * .7f, 140 - spin * .7f, 1.1f, rgba(kPink, .40f));
+            arc(Point2F(c.x - 1.5f, c.y + 1), r + 4.5f, 200 + spin, 330 + spin, 1.1f, rgba(pink, .55f));
+            arc(Point2F(c.x + 1.5f, c.y - 1), r + 3.5f, 20 - spin * .7f, 140 - spin * .7f, 1.1f, rgba(pink, .40f));
         }
-        disc(c, r, blend(kTeal, kMaroon, red, .96f));
+        disc(c, r, blend(kTeal, maroon, red, .96f));
         const float flash = m.shiftAge < .35f ? 1 - m.shiftAge / .35f : 0;
-        ring(c, r, 1.3f + flash * .9f, blend(kPink, 0xFFFFFF, flash * .35f, .85f + .15f * flash));
+        ring(c, r, 1.3f + flash * .9f, blend(pink, 0xFFFFFF, flash * .35f, .85f + .15f * flash));
         // shift: a pink arc whips round the badge (clockwise up, the other way down) and fades
         if (m.shiftAge < .8f) {
             const float e = easeOut(m.shiftAge / .45f);
             const float startA = 90 - m.shiftDir * 360 * e;
             const float len = mix(300, 24, e);
-            arc(c, r + 7, startA, startA - m.shiftDir * len, 1.7f, rgba(kPink, (1 - m.shiftAge / .8f) * .95f));
+            arc(c, r + 7, startA, startA - m.shiftDir * len, 1.7f, rgba(pink, (1 - m.shiftAge / .8f) * .95f));
         }
         // (with no gear any more the last one fades out with the circle)
         // the old gear: shrinks into the top left and fades
@@ -470,10 +475,10 @@ class Painter {
             const float a0 = angleOf(k.redFrom);
             const float rr = R + look.redOff;
             if (red > .01f) {
-                arc(c, rr, a0, A1, look.redW * 6, rgba(kPink, .06f * red * pulse));
-                arc(c, rr, a0, A1, look.redW * 3, rgba(kPink, .14f * red * pulse));
+                arc(c, rr, a0, A1, look.redW * 6, rgba(pink, .06f * red * pulse));
+                arc(c, rr, a0, A1, look.redW * 3, rgba(pink, .14f * red * pulse));
             }
-            arc(c, rr, a0, A1, look.redW + 1.2f * red, rgba(kPink, (.55f + .45f * red) * pulse));
+            arc(c, rr, a0, A1, look.redW + 1.2f * red, rgba(pink, (.55f + .45f * red) * pulse));
         }
 
         // ticks: five per numbered mark; those under the needle light up
@@ -488,7 +493,7 @@ class Painter {
             const float base = major ? look.majorA : look.minorA;
             const float a = vis * (hot ? (major ? .9f : .6f) * mix(.8f, 1.f, red) : mix(base * .55f, base, lit));
             const float ang = angleOf(f);
-            line(at(c, R, ang), at(c, R - len, ang), w, rgba(hot ? kPink : kWhite, a));
+            line(at(c, R, ang), at(c, R - len, ang), w, rgba(hot ? pink : kWhite, a));
         }
         // numbers
         for (int n = 0; n <= k.labels; ++n) {
@@ -497,7 +502,7 @@ class Painter {
             const int shownValue = k.rpm ? n : int(std::lround(k.max / k.labels * n));
             const auto& t = text(dialNumbers.Get(), std::to_wstring(shownValue));
             const auto p = at(c, R - look.majorLen - 15, angleOf(f));
-            putCentred(t, p.x, p.y + t.h * .28f, rgba(hot ? kPink : kWhite, shownAt(f) * (hot ? .75f : .62f)));
+            putCentred(t, p.x, p.y + t.h * .28f, rgba(hot ? pink : kWhite, shownAt(f) * (hot ? .75f : .62f)));
         }
         if (k.rpm) putCentred(text(tiny.Get(), L"RPM \u00d71000", 1.4f), c.x, c.y - 58, rgba(kWhite, .45f));
         if (s.assists) {   // assists
@@ -520,7 +525,7 @@ class Painter {
             disc(to, 1.6f, rgba(kWhite, 1));
             if (hub < .99f) {   // no gear circle: a small hub where the needle turns
                 ring(c, 5.5f, 1.2f, rgba(kWhite, .55f * (1 - hub)));
-                disc(c, 2.2f, rgba(kPink, .9f * (1 - hub)));
+                disc(c, 2.2f, rgba(pink, .9f * (1 - hub)));
             }
         }
         badge(look, s, m, c, 24, theme);
@@ -542,7 +547,8 @@ class Painter {
 
         const auto& zero = text(digitalDigits[theme].Get(), L"0");
         const float cw = zero.w * .98f;
-        const float left = 112, baseline = 146, right = left + 3 * cw;
+        const float slide = (1 - easeOut(unit(m.badge.x))) * 52;   // no gear circle: the numbers move into its place
+        const float left = 112 - slide, baseline = 146, right = left + 3 * cw;
         digits(digitalDigits[theme].Get(), look, m, right, baseline, .30f);
         const float lx = right + 16;
         put(text(label.Get(), unitName(s.units), 1.6f), lx, 58, rgba(kWhite, .7f));
@@ -563,7 +569,7 @@ class Painter {
             const bool hot = (i + .5f) / kSegs >= k.redFrom;
             const float lit = m.seg[i];
             const bool isPeak = i == peakSeg && m.peakAge < 1.2f && m.peak > 1;
-            D2D1_COLOR_F col = hot ? blend(0x7A2045, kPink, lit, (.75f + .25f * lit) * (lit > 0 ? pulse : 1))
+            D2D1_COLOR_F col = hot ? blend(pinkDim, pink, lit, (.75f + .25f * lit) * (lit > 0 ? pulse : 1))
                                    : blend(0x55565D, kWhite, lit, .55f + .40f * lit);
             if (isPeak && !hot) col = rgba(kWhite, 1);
             col.a *= alpha;
@@ -579,7 +585,7 @@ class Painter {
             ink->SetColor(col);
             dc->FillGeometry(geo.Get(), ink.Get());
             if (hot && lit > .05f && red > .01f) {   // glow on the red end at the redline
-                ink->SetColor(rgba(kPink, .22f * red * lit * alpha * pulse));
+                ink->SetColor(rgba(pink, .22f * red * lit * alpha * pulse));
                 dc->DrawGeometry(geo.Get(), ink.Get(), 3.f);
             }
         }
@@ -622,7 +628,10 @@ public:
     // Draws one dial with its top-left at the current transform `origin`.
     void paint(const State& s, const Motion& m, const D2D1_MATRIX_3X2_F& origin) {
         const int theme = std::clamp(s.theme, 0, ThemeCount - 1);
-        alpha = m.shown();
+        alpha = m.shown() * std::clamp(s.opacity, .1f, 1.f);
+        pink = s.accent & 0xFFFFFF;
+        maroon = darken(pink, .76f);
+        pinkDim = darken(pink, .52f);
         if (alpha <= .002f) return;
         // entering/leaving: a slight scale from the dial's centre with the fade
         const D2D1_POINT_2F pivot = s.style == Digital ? Point2F(230, 110) : Point2F(190, 160);
@@ -701,6 +710,8 @@ class Renderer {
     Motion motion;
     State st;
     bool hasState = false;
+    double lastNews = 0, staleUntil = 0;   // when the add-on last sent anything; end of a pause-menu hide
+    HANDLE frameReady = nullptr;           // the swap chain's "ready for a frame" signal
 
     float boxW() const { return style == Digital ? digitalW : analogW; }
     float boxH() const { return style == Digital ? digitalH : analogH; }
@@ -745,7 +756,7 @@ class Renderer {
         target.Reset();
         immediate->ClearState();
         immediate->Flush();
-        check(swap->ResizeBuffers(0, pxW, pxH, DXGI_FORMAT_UNKNOWN, 0), "Resize swap chain");
+        check(swap->ResizeBuffers(0, pxW, pxH, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT), "Resize swap chain");
         bindTarget();
         dirty = true;
     }
@@ -779,7 +790,10 @@ class Renderer {
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; desc.BufferCount = 2;
         desc.Scaling = DXGI_SCALING_STRETCH; desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         check(dxFactory->CreateSwapChainForComposition(d3d.Get(), &desc, nullptr, &swap), "Create composition swap chain");
+        ComPtr<IDXGISwapChain2> swap2;
+        if (SUCCEEDED(swap.As(&swap2))) { swap2->SetMaximumFrameLatency(1); frameReady = swap2->GetFrameLatencyWaitableObject(); }
         check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()), "Create D2D factory");
         ComPtr<ID2D1Device> device;
         check(factory->CreateDevice(dxgi.Get(), &device), "Create D2D device");
@@ -803,6 +817,7 @@ class Renderer {
         if (comp) comp->Commit();
         if (immediate) { immediate->ClearState(); immediate->Flush(); }
         target.Reset(); dc.Reset(); factory.Reset();
+        if (frameReady) { CloseHandle(frameReady); frameReady = nullptr; }
         visual.Reset(); windowTarget.Reset(); comp.Reset(); swap.Reset();
         immediate.Reset(); d3d.Reset();
     }
@@ -824,10 +839,11 @@ class Renderer {
             say("rebuild failed: %s, retrying", e.what());
         }
     }
+    State drawn;
     HRESULT draw() {
         dc->BeginDraw();
         dc->Clear(ColorF(0, 0.f));
-        painter.paint(st, motion, Matrix3x2F::Identity());
+        painter.paint(drawn, motion, Matrix3x2F::Identity());
         return dc->EndDraw();
     }
     void waitUntil(double wake) {
@@ -878,6 +894,7 @@ public:
                 {
                     std::lock_guard<std::mutex> guard(g_lock);
                     if (g_hasState) {
+                        lastNews = now;
                         const State& n = g_pending;
                         // the add-on sends every tick; only a real change counts as news
                         fresh = !hasState || n.show != st.show || n.theme != st.theme || n.style != st.style ||
@@ -885,7 +902,7 @@ public:
                             n.hasGear != st.hasGear || n.hasRpm != st.hasRpm || n.abs != st.abs || n.tcs != st.tcs ||
                             n.stm != st.stm || n.units != st.units || n.x != st.x || n.y != st.y || n.size != st.size ||
                             n.redlineRpm != st.redlineRpm || n.limitRpm != st.limitRpm || n.assists != st.assists ||
-                            n.topSpeed != st.topSpeed;
+                            n.topSpeed != st.topSpeed || n.accent != st.accent || n.opacity != st.opacity;
                         st = n;
                         g_hasState = false;
                     }
@@ -894,24 +911,34 @@ public:
                 if (now >= nextPlace || fresh) {
                     nextPlace = now + .1;
                     const bool where = place();
-                    setShown(where && (st.show || motion.entry.x > 0 || motion.entry.active()));
+                    setShown(where && ((st.show && now - lastNews <= .35) || motion.entry.x > 0 || motion.entry.active()));
                 }
             } catch (const GraphicsError& e) {
                 if (graphicsUp && lostDevice(e.code)) { scheduleRecovery(e.code, e.what()); continue; }
                 throw;
             }
+            // The game stops our ticks in its pause menu and while loading: no news for a moment hides the dial.
+            const bool stale = hasState && now - lastNews > .35;
+            if (stale) staleUntil = now + .6;
+            State eff = st;
+            if (stale) eff.show = false;
+            else if (now < staleUntil) eff.sweep = false;   // back from the pause menu: no ignition sweep
+            if (stale && shown && !motion.entry.active() && motion.entry.x <= 0) setShown(false);
             if (!shown) { lastStep = now; waitUntil(std::min(nextPlace, now + .25)); continue; }
-            const bool busy = fresh || dirty || motion.busy(st);
+            const bool busy = fresh || dirty || motion.busy(eff) || eff.show != motion.wasShown;
             const double renderAt = lastFrame + period;
             if (busy && now >= renderAt) {
                 const double real = now - lastStep;
-                motion.step(st, real > .1 ? 1. / 60 : std::max(0., real));
+                // a busy graphics card: skip this frame rather than wait for it
+                if (frameReady && WaitForSingleObject(frameReady, 0) != WAIT_OBJECT_0) { waitUntil(now + .002); continue; }
+                motion.step(eff, real > .1 ? 1. / 60 : std::max(0., real));
                 lastStep = now;
                 const double t0 = clockNow();
-                const HRESULT drawn = draw();
-                if (FAILED(drawn)) {
-                    if (lostDevice(drawn)) { scheduleRecovery(drawn, "EndDraw"); continue; }
-                    say("drawing stopped (0x%08lx)", static_cast<unsigned long>(drawn));
+                this->drawn = eff;
+                const HRESULT drawResult = draw();
+                if (FAILED(drawResult)) {
+                    if (lostDevice(drawResult)) { scheduleRecovery(drawResult, "EndDraw"); continue; }
+                    say("drawing stopped (0x%08lx)", static_cast<unsigned long>(drawResult));
                     return;
                 }
                 const HRESULT hr = swap->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
@@ -924,7 +951,7 @@ public:
                 ++frames;
                 lastFrame = now;
                 dirty = hr == DXGI_ERROR_WAS_STILL_DRAWING;
-                if (!st.show && !motion.entry.active() && motion.entry.x <= 0) setShown(false);
+                if (!eff.show && !motion.entry.active() && motion.entry.x <= 0) setShown(false);
                 if (now - statFrom > 10) {
                     say("%d frames in %.0f s, %.2f ms each to draw", frames, now - statFrom, frames ? drawTime * 1000 / frames : 0.);
                     statFrom = now; frames = 0; drawTime = 0;
