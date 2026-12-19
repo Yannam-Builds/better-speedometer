@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
-    <img src=".github/assets/hero-light.svg" width="700" alt="Better Speedometer">
+    <img src=".github/assets/hero-light.svg" width="760" alt="Better Speedometer">
   </picture>
 </p>
 
@@ -124,6 +124,7 @@ Run `src\build.bat` with the Visual Studio C++ tools. It expects Kerosene's `inc
 - [Kerosene](https://github.com/ACDevkit/Kerosene) 0.14's Drivetrain & Sound (MIT) by **Daniel210191**, with **VIper**'s research, for where the game keeps a vehicle's engine and gearbox.
 - **jackonick**'s [Manual-6](https://github.com/jackonick/Manual-6) notes for the gearbox layout.
 - Kerosene and ViceHook for the add-on menu and runtime.
+- The banner is set in [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License).
 
 Not affiliated with Rockstar Games or Take-Two. The release contains no game files.
 
