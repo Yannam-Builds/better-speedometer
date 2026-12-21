@@ -17,6 +17,8 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include "main.h"      // ViceHook: getGameBase, getGameVersion
 #include "gearbox.h"
 
@@ -32,8 +34,9 @@ uintptr_t g_image = 0;
 int g_checked = 0;   // 0 not yet, 1 usable, -1 not
 std::mutex g_logLock;
 std::string g_log;
-char g_state[160] = "not in a vehicle";
-std::string g_lastCar;
+const char* g_status = "not in a vehicle";
+Reading g_reading;
+std::tuple<int, int, int, int, bool, bool> g_lastCar;
 
 void note(const char* fmt, ...) {
     char line[300];
@@ -71,10 +74,14 @@ bool sameBytes(uintptr_t rva, const unsigned char* sig, size_t n) {
 
 struct Raw {   // one frame's read
     int count, first, reverse, engaged;
-    bool cvt;
-    float ratio;          // the engaged gear's
+    bool cvt, isElectric, hasNos, nosActive;
+    float ratio, finalDrive;    // engaged gear's ratio & final drive
     float rpm, redline, idle;   // rad/s
+    float nosLevel, nosCap;
 };
+float g_calRadius = 0.34f;      // auto-calibrated effective tire radius (m)
+std::unordered_map<uint64_t, float> g_radiusByModel;
+uint64_t g_lastModelKey = 0;
 bool readCar(const void* handle, Raw& r, const char*& why) {
     const uintptr_t car = resolveVehicle(handle);
     if (!valid(car)) { why = "vehicle not readable"; return false; }
@@ -95,7 +102,29 @@ bool readCar(const void* handle, Raw& r, const char*& why) {
         r.engaged < 0 || r.engaged >= r.count) { why = "gearbox values out of range"; return false; }
     r.ratio = 0;
     if (valid(ratios)) rd(ratios + 4u * unsigned(r.engaged), r.ratio);
+    r.finalDrive = 0;
+    rd(box + 0x78, r.finalDrive);
     if (!rd(engine + 0x34, r.rpm) || !rd(engine + 0x70, r.redline) || !rd(engine + 0x74, r.idle)) { why = "engine not readable"; return false; }
+    // A combustion engine unit rules out an all-electric powertrain.
+    int engCount = 1;
+    if (!rd(eng + 0xEC, engCount) || engCount < 1 || engCount > 16) engCount = 1;
+    r.isElectric = true;
+    for (int i = 0; i < engCount; ++i) {
+        const uintptr_t unit = engine + 0x120u * unsigned(i);
+        unsigned char elecFlag = 0;
+        if (!rd(unit + 0xED, elecFlag) || elecFlag == 0) {
+            r.isElectric = false;
+            break;
+        }
+    }
+    r.nosLevel = 0.f; r.nosCap = 0.f; r.hasNos = false; r.nosActive = false;
+    unsigned char nosAct = 0;
+    if (rd(eng + 0xA8, r.nosCap) && std::isfinite(r.nosCap) && r.nosCap > 0.01f && r.nosCap < 100000.f) {
+        if (rd(eng + 0xA4, r.nosLevel) && std::isfinite(r.nosLevel) && r.nosLevel >= 0.f) {
+            r.hasNos = true;
+            if (rd(eng + 0xAC, nosAct)) r.nosActive = nosAct != 0;
+        }
+    }
     return true;
 }
 
@@ -109,7 +138,7 @@ bool supported() {
     const unsigned char accessor[] = {0x89, 0xc8, 0x25, 0, 0, 0x3e, 0, 0x3d, 0, 0, 4, 0, 0x75, 0x3a, 0x81, 0xe1};
     if (!g_image || getGameVersion() != kBuild || !sameBytes(kExcluded, accessor, 13) ||
         !sameBytes(kTransmission, accessor, sizeof accessor) || !sameBytes(kEngine, accessor, sizeof accessor)) {
-        snprintf(g_state, sizeof g_state, "speed only (game build not 1.0.2.1, or its code differs)");
+        g_status = "speed only (game build not 1.0.2.1, or its code differs)";
         note("gear and RPM off: this isn't game build 1.0.2.1 (or its code differs)");
         return false;
     }
@@ -121,17 +150,33 @@ bool supported() {
 bool attach() { return supported(); }
 void detach() {}
 
-Reading update(const void* handle, float /*speedMps*/) {
+Reading update(const void* handle, float speedMps, uint64_t modelKey) {
     Reading out;
-    if (!handle) { if (g_checked >= 0) snprintf(g_state, sizeof g_state, "not in a vehicle"); g_lastCar.clear(); return out; }
+    if (!handle) {
+        if (g_checked >= 0) g_status = "not in a vehicle";
+        g_lastCar = {};
+        g_lastModelKey = 0;
+        g_calRadius = 0.34f;
+        return out;
+    }
     if (!supported()) return out;
     Raw r{};
     const char* why = "";
-    if (!readCar(handle, r, why)) { snprintf(g_state, sizeof g_state, "%s", why); return out; }
+    if (!readCar(handle, r, why)) { g_status = why; return out; }
+
+    if (modelKey && modelKey != g_lastModelKey) {
+        g_lastModelKey = modelKey;
+        auto it = g_radiusByModel.find(modelKey);
+        g_calRadius = (it != g_radiusByModel.end()) ? it->second : 0.34f;
+    }
 
     const float rpm = r.rpm * kRadToRpm, redline = r.redline * kRadToRpm, idle = r.idle * kRadToRpm;
     out.gears = r.count - r.first;
     out.found = !r.cvt && r.count > 1;   // a CVT or single-speed: engine data, no gear to show
+    out.isElectric = r.isElectric;
+    out.hasNativeNos = r.hasNos;
+    out.nativeNosActive = r.nosActive;
+    out.nativeNos = r.hasNos ? std::clamp(r.nosLevel / r.nosCap, 0.f, 1.f) : 0.f;
     out.gear = r.engaged == r.reverse ? -1 : r.engaged - r.first + 1;
     if (std::isfinite(rpm) && rpm >= 0 && rpm < 40000 && std::isfinite(redline) && redline >= 1000 && redline <= 25000) {
         out.hasRpm = true;
@@ -139,22 +184,55 @@ Reading update(const void* handle, float /*speedMps*/) {
         out.limitRpm = redline;
         out.idleRpm = std::isfinite(idle) && idle >= 300 && idle < redline * .6f ? idle : std::min(850.f, redline * .4f);
     }
-    char gearText[8];
-    snprintf(gearText, sizeof gearText, "%s", out.gear < 0 ? "R" : std::to_string(out.gear).c_str());
-    snprintf(g_state, sizeof g_state, "%s%s%s%s", out.found ? "gear " : "", out.found ? gearText : "no gears (CVT / single speed)",
-             out.hasRpm ? ", " : "", out.hasRpm ? (std::to_string(int(out.rpm)) + " rpm").c_str() : "");
-    // one line per vehicle with what it read, to check against the game
-    char car[96];
-    snprintf(car, sizeof car, "%d/%d/%d/%.0f", r.count, r.first, r.reverse, redline);
+    // Driven wheel speed from engine rad/s, engaged gear ratio, and final drive (auto-calibrates tire radius on steady cruise)
+    const float totalRatio = std::abs(r.ratio * r.finalDrive);
+    if (out.hasRpm && !r.cvt && std::isfinite(totalRatio) && totalRatio > 0.3f && totalRatio < 60.f && r.rpm > 0.f) {
+        const float wheelOmega = r.rpm / totalRatio;
+        if (speedMps > 8.f && wheelOmega > 10.f) {
+            const float measuredR = speedMps / wheelOmega;
+            if (measuredR >= 0.22f && measuredR <= 0.65f) {
+                // Slow EMA calibration so wheelspin spikes don't drag the tire radius down
+                const float alpha = (measuredR < g_calRadius * 0.85f) ? 0.002f : 0.03f;
+                g_calRadius += (measuredR - g_calRadius) * alpha;
+                if (modelKey) g_radiusByModel[modelKey] = g_calRadius;
+            }
+        }
+        const float rawWheelMps = wheelOmega * g_calRadius;
+        // Clutch disengagement guard: when idling at a standstill (or slow creep) in 1st/R, engine idle RPM
+        // shouldn't report 8-11 km/h. If revving above idle (burnout / wheelspin launch), show full wheel speed!
+        const float idleCeiling = std::max(out.idleRpm * 1.38f, 1150.f);
+        if (speedMps < 0.45f && out.rpm <= idleCeiling) {
+            out.wheelSpeedMps = 0.f;
+        } else if (speedMps < 3.0f && out.rpm <= idleCeiling) {
+            out.wheelSpeedMps = speedMps;
+        } else if (speedMps < 3.0f && out.rpm < idleCeiling + 450.f) {
+            const float blend = std::clamp((out.rpm - idleCeiling) / 450.f, 0.f, 1.f);
+            out.wheelSpeedMps = speedMps + (rawWheelMps - speedMps) * blend;
+        } else {
+            out.wheelSpeedMps = rawWheelMps;
+        }
+    }
+    g_status = nullptr;
+    g_reading = out;
+    const auto car = std::make_tuple(r.count, r.first, r.reverse, int(std::lround(out.limitRpm)), r.isElectric, r.hasNos);
     if (g_lastCar != car) {
         g_lastCar = car;
-        note("vehicle: %d forward gears%s%s, idle %.0f rpm, redline %.0f rpm", out.gears, r.reverse >= 0 ? " and reverse" : "",
-             r.cvt ? " (CVT)" : "", out.idleRpm, out.limitRpm);
+        if (!modelKey) g_calRadius = 0.34f;
+        note("vehicle: %d forward gears%s%s%s%s, idle %.0f rpm, redline %.0f rpm", out.gears, r.reverse >= 0 ? " and reverse" : "",
+             r.cvt ? " (CVT)" : "", r.isElectric ? " (EV)" : "", r.hasNos ? " (native N2O)" : "", out.idleRpm, out.limitRpm);
     }
     return out;
 }
 
-std::string describe() { return g_state; }
+std::string describe() {
+    if (g_status) return g_status;
+    std::string text = g_reading.found
+        ? "gear " + (g_reading.gear < 0 ? std::string("R") : std::to_string(g_reading.gear))
+        : "no gears (CVT / single speed)";
+    if (g_reading.hasRpm) text += ", " + std::to_string(int(g_reading.rpm)) + " rpm";
+    if (g_reading.isElectric) text += " [EV]";
+    return text;
+}
 std::string takeLog() { std::lock_guard<std::mutex> guard(g_logLock); std::string s; s.swap(g_log); return s; }
 
 }  // namespace gearbox

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/download-v0.1.0-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
+  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/download-v1.0.0-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
   <a href="#credits">Credits</a>
 </p>
 
-Better Speedometer replaces Kerosene's plain speed box with a speedometer that moves like a racing game's. Four looks, analog or digital, with your car's real gear and engine speed. The needle sweeps when you get in, settles instead of snapping, and shivers on the rev limiter. The gear pops in on every shift. The red zone glows at the redline. It's one file, `BetterSpeedometer.asi`, and it lives in Kerosene's menu like any other add-on.
+Better Speedometer replaces Kerosene's plain speed box with a GPU-accelerated racing HUD drawn in Direct2D + DirectComposition. Five looks (**Gran Turismo**, **Cyber**, **Street**, **Minimal**, **Midnight**), Analog or Digital, with your car's real gear, engine speed, driven wheel speed, fuel/EV power, N₂O/ERS boost, progressive crash-shattered gear glass, G-force inertia sway, native turn signals, 0–100 / 0–60 launch timer, aircraft ALT/VS telemetry, and Kerosene vehicle-index integration. One file, `BetterSpeedometer.asi`, living in Kerosene's menu.
 
 <p align="center">
   <img src="docs/preview-analog.gif" width="100%" alt="All four themes, analog, through a launch: ignition sweep, shifts, redline">
@@ -34,12 +34,12 @@ Better Speedometer replaces Kerosene's plain speed box with a speedometer that m
   <img src="docs/preview-digital.gif" width="100%" alt="All four themes, digital, through the same launch">
 </p>
 
-<sub>Apex, Night Sprint, Reference and Telemetry, left to right, through the same launch: get in, rev, first to second, redline, brake. Rendered by the add-on's own drawing code.</sub>
+<sub>Gran Turismo, Cyber, Street and Minimal, left to right, through the same launch: get in, rev, first to second, redline, brake. Rendered by the add-on's own drawing code.</sub>
 
 ## Install
 
 1. Close the game.
-2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/tag/v0.1.0) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
+2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.0) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
 3. Start the game and open **Kerosene > Better Speedometer**. It's on by default.
 
 Play in **windowed or borderless** mode: the speedometer is drawn in its own small window over the game, so exclusive fullscreen hides it.
@@ -52,10 +52,11 @@ To remove it, delete `BetterSpeedometer.asi`.
 
 | | |
 |---|---|
-| **Apex**<br>Hairline ticks, a faint double ring, light semi-condensed digits. | <img src="docs/sheet-apex.png" width="420" alt="Apex"> |
-| **Night Sprint**<br>Heavy dashes for the thousands and two loose rings drifting round the gear. | <img src="docs/sheet-night-sprint.png" width="420" alt="Night Sprint"> |
-| **Reference**<br>One clean ring under the ticks. Nothing else. | <img src="docs/sheet-reference.png" width="420" alt="Reference"> |
-| **Telemetry**<br>A silver ring that lights up to the needle, condensed digits, an RPM bar in groups. | <img src="docs/sheet-telemetry.png" width="420" alt="Telemetry"> |
+| **Gran Turismo**<br>Motorsport broadcast precision: translucent sweep ribbon behind the needle, 7-LED shift strip, color-graded power-band bar. | <img src="docs/sheet-gran-turismo.png" width="420" alt="Gran Turismo"> |
+| **Cyber**<br>Futuristic diegetic HUD: chamfered corner brackets, segmented cyan-to-accent arc, hexagonal gear housing, chevron RPM bar. | <img src="docs/sheet-cyber.png" width="420" alt="Cyber"> |
+| **Street**<br>Underground street racer: progressive wedge ticks, heavy italic speed digits with glowing underline, escalating-height RPM ramp. | <img src="docs/sheet-street.png" width="420" alt="Street"> |
+| **Minimal**<br>Hypercar track HUD: open floating arc, major-only ticks, hollow gear ring, continuous thin luminous RPM bar. | <img src="docs/sheet-minimal.png" width="420" alt="Minimal"> |
+| **Midnight**<br>NFS Underground backlit glow: pure floating ice-blue & crimson dial, neon red needle, backlit glowing speed digits, and glowing N₂O/ERS bar. | <img src="docs/sheet-midnight.png" width="420" alt="Midnight"> |
 
 Every theme comes in **Analog** (dial, needle, the speed beside it) and **Digital** (big rolling numbers and a 30-segment RPM bar).
 
@@ -80,16 +81,20 @@ Everything is in **Kerosene > Better Speedometer** and saved by Kerosene.
 |---|---|
 | **Enabled** | Shown whenever you're in a vehicle. |
 | **Style** | Analog or Digital. |
-| **Theme** | Apex, Night Sprint, Reference or Telemetry. |
-| **Units** | MPH, KM/H or M/S. Starts on your Windows region's choice. |
+| **Theme** | Gran Turismo, Cyber, Street, Minimal, or Midnight. |
+| **Units** | MPH, KM/H, M/S, or KT (Knots). Starts on your Windows region's choice. |
 | **Dial Shows** | RPM when available, or always speed. |
+| **Speed Source** | Ground Speed (GPS) or Wheel Speed (driven wheel speed with wheelspin on launches/burnouts). |
 | **Accent** | Pink, red, orange, gold, lime, cyan, blue, purple or white, for the red zone, gear ring and shift arc. |
 | **Opacity** | 20 to 100%. |
-| **Position** | Bottom right, bottom centre, bottom left, top right, top left, or custom. |
-| **X, Y, Size** | Fine placement and scale. Previews while you adjust. |
+| **Position / X / Y / Size** | Presets or custom placement, master scale, plus individual **Element Sizes** (Dial/Bar, Speed, Gear, Icons, Gauges). |
 | **Preview** | A pretend launch through the gears, also on foot. |
-| **Ignition Sweep** | The needle sweep when you get in. |
-| **Assist Labels** | The small ABS / TCS / STM labels. |
+| **Ignition Sweep / Shift Lights / Perfect Shift Flash** | Needle sweep on entry, sequential shift-light LEDs, and emerald gear-ring flash on optimal 87–97% upshifts. |
+| **G-Force Strength / Adaptive Contrast** | Physical HUD sway under accel/braking/cornering (0–250%) and time-of-day vignette contrast. |
+| **Turn Signals / Assist Labels** | Native turn-signal arrows synced to the car's blinkers, plus circular `(P)`, `(ABS)`, Skid/TCS, Off-Road, and Check Engine lamps. |
+| **Fuel / EV & N₂O / ERS Gauges** | Real GTA VI petrol gauge (emerald `EV PWR` for electric cars, blinking amber `< 15%`), plus glowing `N₂O` / `ERS` boost bar (`L-Shift` / `LB`). |
+| **Vehicle Name Banner / Auto Knots / Auto Theme / Per-Vehicle Look** | Reads Kerosene's `vehicles.txt` for vehicle titles, air/sea Knots, optional class-based themes, and per-car saved looks. |
+| **Launch Timer / Flight Telemetry** | Auto-armed 0–100 km/h (0–60 mph) sprint timer and aircraft `ALT / VS` micro-readout. |
 | **Reading** | What it's getting from your vehicle right now. |
 
 It hides on foot, in the pause menu and loading screens, during character switches, and in Kerosene's clean mode.
@@ -106,7 +111,7 @@ Nothing in the game is patched or hooked: the add-on only reads. It runs alongsi
 - GTA VI Xbox build 1.0.2.1 on a runner with ViceHook and [Kerosene](https://github.com/ACDevkit/Kerosene) (add-on ABI 1.1; tested with 0.13.0-alpha).
 - Windowed or borderless mode.
 
-Tested on VODKA with VISE 0.7.0 and Kerosene 0.13.0-alpha.
+Tested on VODKA with VISE 0.7.0 / 0.9.1 and Kerosene 0.13.0-alpha / 0.14.0-alpha.
 
 ## Problems
 

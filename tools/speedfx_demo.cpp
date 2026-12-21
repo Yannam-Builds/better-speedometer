@@ -12,10 +12,13 @@
 #include <cstdio>
 #include <string>
 #include "speedfx.h"
+#pragma comment(lib, "gdi32.lib")
 
 static speedfx::State g_state;
 static bool g_hidden = false;
-static const wchar_t* kNames[] = {L"apex", L"night-sprint", L"reference", L"telemetry"};
+static const wchar_t* kNames[speedfx::ThemeCount] = {
+    L"gran-turismo", L"cyber", L"street", L"minimal", L"midnight"
+};
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
@@ -23,6 +26,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (w == 'T') g_state.theme = (g_state.theme + 1) % speedfx::ThemeCount;
             if (w == 'S') g_state.style = 1 - g_state.style;
             if (w == 'H') g_hidden = !g_hidden;
+            if (w == 'L') g_state.shiftLights = !g_state.shiftLights;
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps;
@@ -116,13 +120,14 @@ int wmain(int argc, wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     double seconds = 0;
-    bool cycle = false;
+    bool cycle = false, parked = false;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--theme" && i + 1 < argc) g_state.theme = _wtoi(argv[++i]) % speedfx::ThemeCount;
         else if (a == L"--style" && i + 1 < argc) g_state.style = _wtoi(argv[++i]) ? 1 : 0;
         else if (a == L"--seconds" && i + 1 < argc) seconds = _wtof(argv[++i]);
         else if (a == L"--cycle") cycle = true;
+        else if (a == L"--parked") parked = true;
         else if (a == L"--record" && i + 1 < argc) {
             std::wstring dir = argv[++i];
             int style = 0;
@@ -140,6 +145,13 @@ int wmain(int argc, wchar_t** argv) {
                 std::string err;
                 const bool ok = speedfx::renderSheet(t, path.c_str(), &err);
                 printf("%ls: %s %s\n", path.c_str(), ok ? "ok" : "FAILED", err.c_str());
+                failed += !ok;
+            }
+            {
+                std::wstring fpath = dir + L"\\sheet-features.png";
+                std::string err;
+                const bool ok = speedfx::renderFeatureSheet(fpath.c_str(), &err);
+                printf("%ls: %s %s\n", fpath.c_str(), ok ? "ok" : "FAILED", err.c_str());
                 failed += !ok;
             }
             return failed;
@@ -194,15 +206,19 @@ int wmain(int argc, wchar_t** argv) {
         }
         float throttle = 0, brake = 0;
         bool autoShift = true;
-        bool inCar = t >= 1.5 && t < 32;
-        if (t < 3.5) { car.gear = 0; throttle = (t > 2.4 && t < 2.8) ? .7f : 0; }       // idle, one blip
-        else if (t < 15) { if (car.gear == 0) car.gear = 1; throttle = 1; }               // full launch
-        else if (t < 19) throttle = .28f;                                                // cruise
-        else if (t < 24) { brake = car.v * 3.6f > 45 ? 1.f : 0.f; throttle = brake ? 0 : .3f; }  // brake to ~45
-        else if (t < 28) { autoShift = false; throttle = 1; }                            // hold it on the limiter
-        else if (t < 31) { brake = .6f; }                                                // slow down
-        else { brake = 1; if (car.v < .5f) car.gear = 0; }
-        car.step(dt, throttle, brake, autoShift, now);
+        bool inCar = parked ? true : (t >= 1.5 && t < 32);
+        if (parked) {
+            car.gear = 0; car.v = 0; car.rpm = car.idle;
+        } else {
+            if (t < 3.5) { car.gear = 0; throttle = (t > 2.4 && t < 2.8) ? .7f : 0; }       // idle, one blip
+            else if (t < 15) { if (car.gear == 0) car.gear = 1; throttle = 1; }               // full launch
+            else if (t < 19) throttle = .28f;                                                // cruise
+            else if (t < 24) { brake = car.v * 3.6f > 45 ? 1.f : 0.f; throttle = brake ? 0 : .3f; }  // brake to ~45
+            else if (t < 28) { autoShift = false; throttle = 1; }                            // hold it on the limiter
+            else if (t < 31) { brake = .6f; }                                                // slow down
+            else { brake = 1; if (car.v < .5f) car.gear = 0; }
+            car.step(dt, throttle, brake, autoShift, now);
+        }
 
         g_state.show = inCar && !g_hidden;
         g_state.speed = car.v * 3.6f;
@@ -210,7 +226,7 @@ int wmain(int argc, wchar_t** argv) {
         g_state.idleRpm = car.idle;
         g_state.redlineRpm = car.redline;
         g_state.limitRpm = car.limit;
-        g_state.gear = car.shiftLeft > 0 ? car.gear : car.gear;
+        g_state.gear = car.gear;
         g_state.topSpeed = 280;
         g_state.tcs = throttle > .9f && car.gear == 1 && car.v < 8;   // traction control blinks on launch
         g_state.abs = brake > .9f && car.v > 5;
