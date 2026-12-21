@@ -28,13 +28,17 @@
 Better Speedometer replaces Kerosene's plain speed box with a GPU-accelerated racing HUD drawn in Direct2D + DirectComposition. Five looks (**Gran Turismo**, **Cyber**, **Street**, **Minimal**, **Midnight**), Analog or Digital, with your car's real gear, engine speed, driven wheel speed, fuel/EV power, N₂O/ERS boost, progressive crash-shattered gear glass, G-force inertia sway, native turn signals, 0–100 / 0–60 launch timer, aircraft ALT/VS telemetry, and Kerosene vehicle-index integration. One file, `BetterSpeedometer.asi`, living in Kerosene's menu.
 
 <p align="center">
-  <img src="docs/preview-analog.gif" width="100%" alt="All four themes, analog, through a launch: ignition sweep, shifts, redline">
+  <img src="docs/preview-analog.gif" width="100%" alt="All five themes, analog, through a launch: ignition sweep, shifts, redline">
 </p>
 <p align="center">
-  <img src="docs/preview-digital.gif" width="100%" alt="All four themes, digital, through the same launch">
+  <img src="docs/preview-digital.gif" width="100%" alt="All five themes, digital, through the same launch">
 </p>
 
-<sub>Gran Turismo, Cyber, Street and Minimal, left to right, through the same launch: get in, rev, first to second, redline, brake. Rendered by the add-on's own drawing code.</sub>
+<sub>Gran Turismo, Cyber, Street, Minimal and Midnight, left to right, through the same launch: get in, rev, first to second, redline, brake. Rendered by the add-on's own drawing code.</sub>
+
+<p align="center">
+  <img src="docs/sheet-features.png" width="100%" alt="Feature showcase: Midnight dial, crashed gear & warning lamps, EV mode + 0-100 launch timer, and Aviation Glass-Cockpit PFD">
+</p>
 
 ## Install
 
