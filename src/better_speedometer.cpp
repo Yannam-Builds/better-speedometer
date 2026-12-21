@@ -89,14 +89,14 @@ float g_daylight = 0.5f;
 double g_nextRoadCheck = 0, g_nextClockCheck = 0, g_nextFuelCheck = 0, g_nextHealthCheck = 0, g_nextBlinkCheck = 0;
 double g_nextPadRetry = 0;
 
-// Exact GTA VI native from Kerosene fuel.cpp / VISE: _GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL
+// Exact VC native from Kerosene fuel.cpp / VISE: _GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL
 constexpr uint64_t kReadFuelNative = 0x9D3825FF88C2ACF0ull;
-// Exact GTA VI 1.0.2.1 light-group state query native & indicator hashes (verified in VISE vehicle-paints-cosmetics-1.0.2.1.md)
+// Exact VC 1.0.2.1 light-group state query native & indicator hashes (verified in VISE vehicle-paints-cosmetics-1.0.2.1.md)
 constexpr uint64_t kGetLightsStateNative = 0x67AB7A0838693A63ull;
 constexpr uint32_t kLightIndicatorLeft   = 0xE91D4563u;
 constexpr uint32_t kLightIndicatorRight  = 0xF9C8D7FCu;
 
-// Exact GTA VI 1.0.2.1 model key: low 64 bits of MurmurHash3_x64_128 (seed 0) of lower-case model name (matches Kerosene util.cpp)
+// Exact VC 1.0.2.1 model key: low 64 bits of MurmurHash3_x64_128 (seed 0) of lower-case model name (matches Kerosene util.cpp)
 static inline uint64_t rotl64(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
 static inline uint64_t fmix64(uint64_t k) {
     k ^= k >> 33; k *= 0xff51afd7ed558ccdULL;
@@ -631,7 +631,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             const bool sideSlip = std::abs(lv.x) > 2.2f && safeGround > 5.0f;
             s.tcs = wheelSpin || sideSlip;
 
-            // Adaptive day/night contrast from GTA VI's in-game clock (~1 Hz)
+            // Adaptive day/night contrast from VC's in-game clock (~1 Hz)
             if (g_adaptiveContrast && g_clock >= g_nextClockCheck) {
                 g_nextClockCheck = g_clock + 1.0;
                 const int hr = CLOCK::GET_CLOCK_HOURS();
@@ -669,7 +669,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.offroad = g_offroad;
 
             // Vehicle Health & Shattered Glass Cracks (10 Hz to avoid per-frame native overhead):
-            // CRITICAL GTA VI 1.0.2.1 fix: GET_VEHICLE_ENGINE_HEALTH & GET_VEHICLE_BODY_HEALTH return normalized [0.0..1.0],
+            // CRITICAL VC 1.0.2.1 fix: GET_VEHICLE_ENGINE_HEALTH & GET_VEHICLE_BODY_HEALTH return normalized [0.0..1.0],
             // NOT GTA V's 0..1000! (Verified in VISE vehicle-physics-controls-1.0.2.1.md).
             if (g_clock >= g_nextHealthCheck) {
                 g_nextHealthCheck = g_clock + 0.10;
@@ -716,7 +716,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.engineHealth = health;
             s.gearDamage = g_gearDamage;
 
-            // Real fuel level via Kerosene's exact GTA VI native (_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL, 4 Hz)
+            // Real fuel level via Kerosene's exact VC native (_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL, 4 Hz)
             if (g_showFuel && !g_modelIsBicycle && g_clock >= g_nextFuelCheck) {
                 g_nextFuelCheck = g_clock + 0.25;
                 float fill = 0.f;
@@ -726,7 +726,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.showFuel = g_showFuel && !g_modelIsBicycle && (g_hasFuel || s.isElectric);
             s.fuel = g_fuel;
 
-            // Boost: uses REAL GTA VI native nitrous tank (CVehicleECS_C12 +0xA4/+0xA8/+0xAC) when present,
+            // Boost: uses REAL VC native nitrous tank (CVehicleECS_C12 +0xA4/+0xA8/+0xAC) when present,
             // otherwise falls back to built-in N2O / EV ERS boost when enabled.
             if (g_modelIsBicycle) {
                 s.showNos = false;

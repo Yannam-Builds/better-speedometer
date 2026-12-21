@@ -96,7 +96,7 @@ Everything is in **Kerosene > Better Speedometer** and saved by Kerosene.
 | **Ignition Sweep / Shift Lights / Perfect Shift Flash** | Needle sweep on entry, sequential shift-light LEDs, and emerald gear-ring flash on optimal 87–97% upshifts. |
 | **G-Force Strength / Adaptive Contrast** | Physical HUD sway under accel/braking/cornering (0–250%) and time-of-day vignette contrast. |
 | **Turn Signals / Assist Labels** | Native turn-signal arrows synced to the car's blinkers, plus circular `(P)`, `(ABS)`, Skid/TCS, Off-Road, and Check Engine lamps. |
-| **Fuel / EV & N₂O / ERS Gauges** | Real GTA VI petrol gauge (emerald `EV PWR` for electric cars, blinking amber `< 15%`), plus glowing `N₂O` / `ERS` boost bar (`L-Shift` / `LB`). |
+| **Fuel / EV & N₂O / ERS Gauges** | Real VC petrol gauge (emerald `EV PWR` for electric cars, blinking amber `< 15%`), plus glowing `N₂O` / `ERS` boost bar (`L-Shift` / `LB`). |
 | **Vehicle Name Banner / Auto Knots / Auto Theme / Per-Vehicle Look** | Reads Kerosene's `vehicles.txt` for vehicle titles, air/sea Knots, optional class-based themes, and per-car saved looks. |
 | **Launch Timer / Flight Telemetry** | Auto-armed 0–100 km/h (0–60 mph) sprint timer and aircraft `ALT / VS` micro-readout. |
 | **Reading** | What it's getting from your vehicle right now. |
@@ -105,14 +105,14 @@ It hides on foot, in the pause menu and loading screens, during character switch
 
 ## Gear and RPM
 
-On GTA VI build **1.0.2.1**, gear, engine speed, idle and redline come straight from your vehicle's own engine and gearbox data, the moment you get in. The red zone starts at the last tenth before your car's own redline, so every car's dial is its own.
+On VC build **1.0.2.1**, gear, engine speed, idle and redline come straight from your vehicle's own engine and gearbox data, the moment you get in. The red zone starts at the last tenth before your car's own redline, so every car's dial is its own.
 
 Nothing in the game is patched or hooked: the add-on only reads. It runs alongside Kerosene's Drivetrain & Sound, Manual-6 or any other gearbox mod. Electric cars, CVTs and single-speed vehicles show RPM without a gear; vehicles with no engine data show speed. On any other game build the dial follows your speed.
 
 ## Requirements
 
 - Windows 10 or 11, x64.
-- GTA VI Xbox build 1.0.2.1 on a runner with ViceHook and [Kerosene](https://github.com/ACDevkit/Kerosene) (add-on ABI 1.1; tested with 0.13.0-alpha).
+- VC Xbox build 1.0.2.1 on a runner with ViceHook and [Kerosene](https://github.com/ACDevkit/Kerosene) (add-on ABI 1.1; tested with 0.13.0-alpha).
 - Windowed or borderless mode.
 
 Tested on VODKA with VISE 0.7.0 / 0.9.1 and Kerosene 0.13.0-alpha / 0.14.0-alpha.

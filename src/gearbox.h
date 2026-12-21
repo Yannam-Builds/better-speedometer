@@ -11,7 +11,7 @@ struct Reading {
     bool found = false;       // the player's gearbox is known
     bool hasRpm = false;      // the engine speed came in recently
     bool isElectric = false;  // electric powertrain (green power gauge)
-    bool hasNativeNos = false;// real GTA VI nitrous tank (C12 + 0xA8 > 0)
+    bool hasNativeNos = false;// real VC nitrous tank (C12 + 0xA8 > 0)
     bool nativeNosActive = false; // C12 + 0xAC
     float nativeNos = 0;      // 0..1 (C12 + 0xA4 / C12 + 0xA8)
     int gear = 0;             // -1 reverse, 0 neutral, 1.. forward
