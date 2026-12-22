@@ -1,4 +1,4 @@
-﻿// Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
+// Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
 // game: five looks (Gran Turismo, Cyber, Street, Minimal, Midnight), analog or digital, with your car's real gear,
 // engine speed, wheel speed, G-force sway, crash-shattered gear glass, dashboard lamps, fuel/EV power, and N2O boost.
 //
@@ -408,7 +408,8 @@ void resetVehicleState(Entity car) {
     if (car.valid()) {
         const float top = VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED(car);
         if (std::isfinite(top) && top > 5.f) g_cachedTopMps = top * 1.1f;
-        g_modelKey = static_cast<uint64_t>(ENTITY::GET_ENTITY_MODEL(car));
+        // The SDK's GET_ENTITY_MODEL returns a 32-bit Hash; model keys here are 64-bit, so read the whole value.
+        g_modelKey = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, car);
         auto it = g_vehIndex.find(g_modelKey);
         if (it != g_vehIndex.end()) {
             g_modelTitle = it->second.title;
@@ -596,7 +597,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
 
             // Only sample inputs and velocity for features that use them on this vehicle.
             const bool showAssists = s.assists && !s.flightHud;
-            const bool boostFallback = g_nosBoost && !r.hasNativeNos && !g_modelIsBicycle;
+            const bool boostFallback = g_nosBoost && !r.hasNativeNos && !r.hasKers && !g_modelIsBicycle;
             const bool needVelocity = showAssists || boostFallback || (!s.flightHud && s.gforceScale > .01f);
             const Vector3 lv = needVelocity ? vh::invoke<Vector3>(0x95BE623A0D24F67Eull, car, TRUE) : Vector3{};
             const bool validVelocity = needVelocity && std::isfinite(lv.x) && std::isfinite(lv.y);
@@ -727,9 +728,14 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.fuel = g_fuel;
 
             // Boost: uses REAL VC native nitrous tank (CVehicleECS_C12 +0xA4/+0xA8/+0xAC) when present,
-            // otherwise falls back to built-in N2O / EV ERS boost when enabled.
+            // the game's own KERS charge (+0xB0/+0xB4) when that part is fitted, otherwise the built-in boost when enabled.
             if (g_modelIsBicycle) {
                 s.showNos = false;
+            } else if (r.hasKers) {
+                s.nos = r.kers;
+                s.nosActive = r.kersActive;
+                s.showNos = g_showNos;
+                s.kers = true;
             } else if (r.hasNativeNos) {
                 s.nos = r.nativeNos;
                 s.nosActive = r.nativeNosActive;
@@ -843,7 +849,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "local.pranav.better-speedometer");
     snprintf(out->name, sizeof out->name, "Better Speedometer");
-    snprintf(out->version, sizeof out->version, "1.0.0");
+    snprintf(out->version, sizeof out->version, "1.0.1");
     return KEROSENE_OK;
 }
 
@@ -891,7 +897,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->item_set_saved(c, api->add_int(c, page, "Speed Size", "Scales the speed numbers and unit label.", 100, 70, 140, 10, "%d%%", onSpeedSize, nullptr), 1);
     api->item_set_saved(c, api->add_int(c, page, "Gear Size", "Scales the gear badge.", 100, 70, 140, 10, "%d%%", onGearSize, nullptr), 1);
     api->item_set_saved(c, api->add_int(c, page, "Icons Size", "Scales the dashboard warning icons (P, ABS, Skid, Off-road, Engine).", 100, 70, 140, 10, "%d%%", onLampsSize, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "Gauges Size", "Scales the Fuel / EV Power and N2O / ERS bars.", 100, 70, 140, 10, "%d%%", onGaugesSize, nullptr), 1);
+    api->item_set_saved(c, api->add_int(c, page, "Gauges Size", "Scales the fuel / battery and N2O / KERS bars.", 100, 70, 140, 10, "%d%%", onGaugesSize, nullptr), 1);
 
     api->add_header(c, page, "Details & Gauges");
     api->item_set_saved(c, api->add_toggle(c, page, "Ignition Sweep", "The needle sweeps to the top and back when you get in.", 1, onSweep, nullptr), 1);
@@ -907,9 +913,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->item_set_saved(c, api->add_toggle(c, page, "Launch Timer (0-100 / 0-60)", "Auto-arms at standstill and displays your 0-100 km/h (or 0-60 mph) sprint time.", 1, onLaunchTimer, nullptr), 1);
     api->item_set_saved(c, api->add_toggle(c, page, "Aviation HUD (Planes/Helis)", "Switches to a glass-cockpit flight HUD with Artificial Horizon, Compass, ALT/VS, and Heli Hover Drift.", 1, onFlightTelemetry, nullptr), 1);
     api->item_set_saved(c, api->add_toggle(c, page, "Assist Labels", "Circular dashboard warning lamps: (P) handbrake, (ABS) brake, Skid/TCS, Off-road, and Check Engine.", 1, onAssists, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Fuel / EV Gauge", "Shows fuel bar (or green EV power bar for electric cars).", 1, onShowFuel, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "N2O / ERS Gauge", "Shows the glowing N2O (or EV ERS) boost bar beside fuel.", 1, onShowNos, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "N2O Boost (L-Shift / LB)", "Hold Left Shift or LB while driving to fire N2O boost; recharges while driving/drifting.", 1, onNosBoost, nullptr), 1);
+    api->item_set_saved(c, api->add_toggle(c, page, "Fuel / EV Gauge", "Shows the fuel bar, or the battery in electric cars.", 1, onShowFuel, nullptr), 1);
+    api->item_set_saved(c, api->add_toggle(c, page, "N2O / ERS Gauge", "Shows the N2O bar beside fuel, or the KERS charge in cars with KERS Boost.", 1, onShowNos, nullptr), 1);
+    api->item_set_saved(c, api->add_toggle(c, page, "N2O Boost (L-Shift / LB)", "Hold Left Shift or LB while driving to fire N2O boost; recharges while driving/drifting. Cars with real nitrous or KERS use the game's own.", 1, onNosBoost, nullptr), 1);
     api->add_info(c, page, "Reading", "What the speedometer gets from your vehicle right now.", txtState, nullptr);
     return KEROSENE_OK;
 }

@@ -7,6 +7,9 @@
 // marks vehicles Kerosene leaves alone (it doesn't drive them), so do we.
 // Gearbox: +0x28 ratios, +0xC4 engaged index, +0xCC wanted, +0xD4 count, +0xE4 reverse index (-1: none), +0xE8 first
 // forward, +0xF5 CVT flag. Engine (rad/s): +0x34 speed now, +0x70 redline, +0x74 idle.
+// Electric cars: the game asks 0x127b350 (component id) whether the vehicle carries its "electric" tag. The flag at
+// engine unit + 0xED is 0 on electric cars too, so it can't tell. KERS Boost sits beside nitrous in the engine
+// component, +0xB0 charge and +0xB4 capacity (0: not fitted), as the game's own gauge code at 0x12a890 reads them.
 // Everything is read, nothing written; every call into the game and every read runs under SEH.
 #define NOMINMAX
 #include <windows.h>
@@ -28,15 +31,19 @@ namespace {
 constexpr uint32_t kBuild = 1794606036;          // 1.0.2.1
 constexpr uintptr_t kVehicleResolve = 0xD35050;  // CVehicle* (const 16-byte script handle*)
 constexpr uintptr_t kExcluded = 0x575280, kTransmission = 0x5056860, kEngine = 0x50572a0;
+constexpr uintptr_t kIsElectric = 0x127b350;     // bool (component id): has the "electric" vehicle tag
 constexpr float kRadToRpm = 9.549296586f;
 
 uintptr_t g_image = 0;
 int g_checked = 0;   // 0 not yet, 1 usable, -1 not
+bool g_electricTag = false;  // kIsElectric is the function we know
 std::mutex g_logLock;
 std::string g_log;
 const char* g_status = "not in a vehicle";
 Reading g_reading;
-std::tuple<int, int, int, int, bool, bool> g_lastCar;
+std::tuple<int, int, int, int, bool, bool, bool> g_lastCar;
+float g_lastKers = -1.f;           // last charge seen, to tell when it's being spent
+unsigned long long g_kersUntil = 0;
 
 void note(const char* fmt, ...) {
     char line[300];
@@ -60,6 +67,10 @@ uintptr_t component(uintptr_t rva, uint32_t ecs) {
     __try { return reinterpret_cast<uintptr_t (*)(uint32_t)>(g_image + rva)(ecs); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+bool electricTag(uint32_t ecs) {
+    __try { return g_electricTag && reinterpret_cast<bool (*)(uint32_t)>(g_image + kIsElectric)(ecs); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 bool copy(uintptr_t from, void* to, size_t n) {
     if (!from) return false;
     __try { std::memcpy(to, reinterpret_cast<const void*>(from), n); return true; }
@@ -74,10 +85,10 @@ bool sameBytes(uintptr_t rva, const unsigned char* sig, size_t n) {
 
 struct Raw {   // one frame's read
     int count, first, reverse, engaged;
-    bool cvt, isElectric, hasNos, nosActive;
+    bool cvt, isElectric, hasNos, nosActive, hasKers;
     float ratio, finalDrive;    // engaged gear's ratio & final drive
     float rpm, redline, idle;   // rad/s
-    float nosLevel, nosCap;
+    float nosLevel, nosCap, kersLevel, kersCap;
 };
 float g_calRadius = 0.34f;      // auto-calibrated effective tire radius (m)
 std::unordered_map<uint64_t, float> g_radiusByModel;
@@ -105,18 +116,9 @@ bool readCar(const void* handle, Raw& r, const char*& why) {
     r.finalDrive = 0;
     rd(box + 0x78, r.finalDrive);
     if (!rd(engine + 0x34, r.rpm) || !rd(engine + 0x70, r.redline) || !rd(engine + 0x74, r.idle)) { why = "engine not readable"; return false; }
-    // A combustion engine unit rules out an all-electric powertrain.
-    int engCount = 1;
-    if (!rd(eng + 0xEC, engCount) || engCount < 1 || engCount > 16) engCount = 1;
-    r.isElectric = true;
-    for (int i = 0; i < engCount; ++i) {
-        const uintptr_t unit = engine + 0x120u * unsigned(i);
-        unsigned char elecFlag = 0;
-        if (!rd(unit + 0xED, elecFlag) || elecFlag == 0) {
-            r.isElectric = false;
-            break;
-        }
-    }
+    r.isElectric = electricTag(ecs);
+    r.hasKers = rd(eng + 0xB4, r.kersCap) && std::isfinite(r.kersCap) && r.kersCap > 0.f && r.kersCap < 100000.f &&
+                rd(eng + 0xB0, r.kersLevel) && std::isfinite(r.kersLevel) && r.kersLevel >= 0.f;
     r.nosLevel = 0.f; r.nosCap = 0.f; r.hasNos = false; r.nosActive = false;
     unsigned char nosAct = 0;
     if (rd(eng + 0xA8, r.nosCap) && std::isfinite(r.nosCap) && r.nosCap > 0.01f && r.nosCap < 100000.f) {
@@ -142,6 +144,9 @@ bool supported() {
         note("gear and RPM off: this isn't game build 1.0.2.1 (or its code differs)");
         return false;
     }
+    // sub rsp,28; call; test rax,rax; je; add rax,680; mov edx,joaat("electric")
+    const unsigned char tag[] = {0x48, 0x83, 0xec, 0x28, 0xe8}, tagHash[] = {0x48, 0x05, 0x80, 0x06, 0, 0, 0xba, 0x43, 0x27, 0x03, 0xfa};
+    g_electricTag = sameBytes(kIsElectric, tag, sizeof tag) && sameBytes(kIsElectric + 14, tagHash, sizeof tagHash);
     g_checked = 1;
     note("reading gear and RPM from the game's vehicle components");
     return true;
@@ -157,6 +162,8 @@ Reading update(const void* handle, float speedMps, uint64_t modelKey) {
         g_lastCar = {};
         g_lastModelKey = 0;
         g_calRadius = 0.34f;
+        g_lastKers = -1.f;
+        g_kersUntil = 0;
         return out;
     }
     if (!supported()) return out;
@@ -177,6 +184,17 @@ Reading update(const void* handle, float speedMps, uint64_t modelKey) {
     out.hasNativeNos = r.hasNos;
     out.nativeNosActive = r.nosActive;
     out.nativeNos = r.hasNos ? std::clamp(r.nosLevel / r.nosCap, 0.f, 1.f) : 0.f;
+    out.hasKers = r.hasKers;
+    if (r.hasKers) {
+        out.kers = std::clamp(r.kersLevel / r.kersCap, 0.f, 1.f);
+        // Charge going down means it's firing; hold that for a moment so the glow doesn't flicker between frames.
+        const unsigned long long now = GetTickCount64();
+        if (g_lastKers >= 0.f && out.kers < g_lastKers - 1e-5f) g_kersUntil = now + 150;
+        g_lastKers = out.kers;
+        out.kersActive = now < g_kersUntil;
+    } else {
+        g_lastKers = -1.f;
+    }
     out.gear = r.engaged == r.reverse ? -1 : r.engaged - r.first + 1;
     if (std::isfinite(rpm) && rpm >= 0 && rpm < 40000 && std::isfinite(redline) && redline >= 1000 && redline <= 25000) {
         out.hasRpm = true;
@@ -214,12 +232,15 @@ Reading update(const void* handle, float speedMps, uint64_t modelKey) {
     }
     g_status = nullptr;
     g_reading = out;
-    const auto car = std::make_tuple(r.count, r.first, r.reverse, int(std::lround(out.limitRpm)), r.isElectric, r.hasNos);
+    const auto car = std::make_tuple(r.count, r.first, r.reverse, int(std::lround(out.limitRpm)), r.isElectric, r.hasNos, r.hasKers);
     if (g_lastCar != car) {
         g_lastCar = car;
+        g_lastKers = -1.f;
+        g_kersUntil = 0;
+        out.kersActive = false;
         if (!modelKey) g_calRadius = 0.34f;
-        note("vehicle: %d forward gears%s%s%s%s, idle %.0f rpm, redline %.0f rpm", out.gears, r.reverse >= 0 ? " and reverse" : "",
-             r.cvt ? " (CVT)" : "", r.isElectric ? " (EV)" : "", r.hasNos ? " (native N2O)" : "", out.idleRpm, out.limitRpm);
+        note("vehicle: %d forward gears%s%s%s%s%s, idle %.0f rpm, redline %.0f rpm", out.gears, r.reverse >= 0 ? " and reverse" : "",
+             r.cvt ? " (CVT)" : "", r.isElectric ? " (EV)" : "", r.hasNos ? " (native N2O)" : "", r.hasKers ? " (KERS)" : "", out.idleRpm, out.limitRpm);
     }
     return out;
 }

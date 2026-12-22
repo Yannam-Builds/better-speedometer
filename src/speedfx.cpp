@@ -161,7 +161,7 @@ bool stateChanged(const State& a, const State& b) {
         a.sweep != b.sweep || a.shiftLights != b.shiftLights || std::abs(a.gforceScale - b.gforceScale) > .01f ||
         std::abs(a.latG - b.latG) > .03f || std::abs(a.lonG - b.lonG) > .03f ||
         a.isElectric != b.isElectric || std::abs(a.fuel - b.fuel) > .005f || a.showFuel != b.showFuel ||
-        std::abs(a.nos - b.nos) > .005f || a.nosActive != b.nosActive || a.showNos != b.showNos ||
+        std::abs(a.nos - b.nos) > .005f || a.nosActive != b.nosActive || a.kers != b.kers || a.showNos != b.showNos ||
         std::abs(a.engineHealth - b.engineHealth) > .01f || std::abs(a.gearDamage - b.gearDamage) > .02f ||
         a.redlineRpm != b.redlineRpm || a.limitRpm != b.limitRpm || a.assists != b.assists ||
         a.topSpeed != b.topSpeed || a.accent != b.accent || a.opacity != b.opacity ||
@@ -919,7 +919,7 @@ class Painter {
         }
     }
 
-    // ---- Dual horizontal Fuel/EV PWR + N2O/ERS bar strip (auto-reflows when either is off, glows & blinks!) ----
+    // ---- Dual horizontal Fuel/BATTERY + N2O/KERS bar strip (auto-reflows when either is off, glows & blinks!) ----
     void drawAuxBars(const State& s, const Motion& m, float x0, float y, float totalW, bool anchorLeft = false) {
         if (!s.showFuel && !s.showNos) return;
         const float gs = s.gaugesScale;
@@ -968,7 +968,7 @@ class Painter {
             const unsigned baseCol = ev ? kEmerald : kIceBlue;
             const unsigned activeCol = ev ? 0x72FFBC : kCyan;
             const unsigned col = active ? activeCol : baseCol;
-            const auto& lbl = ev ? ersText : n2oText;
+            const auto& lbl = ev || s.kers ? ersText : n2oText;
             put(lbl, nx0, y + 2.6f, rgba(col, active ? 1.f * pulse : .72f));
             const float bx = nx0 + lbl.w + 7.f;
             const float bw = std::max(36.f, halfW - lbl.w - 7.f);
@@ -1970,9 +1970,9 @@ public:
         }
         rpmLabelText = makeText(tiny.Get(), L"RPM \u00d71000", 1.4f);
         n2oText = makeText(tiny.Get(), L"N\u2082O", 1.1f);
-        ersText = makeText(tiny.Get(), L"ERS", 1.1f);
+        ersText = makeText(tiny.Get(), L"KERS", 1.1f);
         fuelText = makeText(tiny.Get(), L"FUEL", 1.1f);
-        evText = makeText(tiny.Get(), L"EV PWR", 1.1f);
+        evText = makeText(tiny.Get(), L"BATTERY", 1.1f);
         pLampText = makeText(label.Get(), L"P");
         absLampText = makeText(micro.Get(), L"ABS");
 
@@ -2076,7 +2076,10 @@ class Renderer {
     int frames = 0;
     ComPtr<ID3D11Device> d3d;
     ComPtr<ID3D11DeviceContext> immediate;
-    ComPtr<IDXGISwapChain1> swap;
+    // Not a swap chain: ViceHook hooks Present for the whole process and takes every one for the game's, so each frame of
+    // ours made it throw away and rebuild what it draws with.
+    ComPtr<ID3D11Texture2D> picture;        // drawn on
+    ComPtr<IDCompositionSurface> surface;   // shown
     ComPtr<IDCompositionDevice> comp;
     ComPtr<IDCompositionTarget> windowTarget;
     ComPtr<IDCompositionVisual> visual;
@@ -2089,7 +2092,6 @@ class Renderer {
     State st;
     bool hasState = false;
     double staleUntil = 0;
-    HANDLE frameReady = nullptr;
 
     static float boxWFor(int stMode) { return stMode == Digital ? digitalW : analogW; }
     static float boxHFor(int stMode) { return stMode == Digital ? digitalH : analogH; }
@@ -2130,12 +2132,7 @@ class Renderer {
         scale = s;
         pxW = UINT(std::ceil(boxWFor(style) * s));
         pxH = UINT(std::ceil(boxHFor(style) * s));
-        if (!swap) return;
-        dc->SetTarget(nullptr);
-        target.Reset();
-        immediate->ClearState();
-        immediate->Flush();
-        check(swap->ResizeBuffers(0, pxW, pxH, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT), "Resize swap chain");
+        if (!picture) return;
         bindTarget();
         dirty = true;
     }
@@ -2146,13 +2143,31 @@ class Renderer {
         if (on) dirty = true;
     }
     void bindTarget() {
-        ComPtr<IDXGISurface> surface;
-        check(swap->GetBuffer(0, IID_PPV_ARGS(&surface)), "Get swap-chain surface");
+        dc->SetTarget(nullptr);
+        target.Reset(); surface.Reset(); picture.Reset();
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = pxW; desc.Height = pxH; desc.MipLevels = desc.ArraySize = 1; desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        check(d3d->CreateTexture2D(&desc, nullptr, &picture), "Create dial picture");
+        check(comp->CreateSurface(pxW, pxH, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &surface), "Create composition surface");
+        check(visual->SetContent(surface.Get()), "Set composition content");
+        ComPtr<IDXGISurface> canvas;
+        check(picture.As(&canvas), "Get dial picture");
         const auto props = BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96 * scale, 96 * scale);
-        check(dc->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target), "Create swap target");
+        check(dc->CreateBitmapFromDxgiSurface(canvas.Get(), &props, &target), "Create Direct2D target");
         dc->SetTarget(target.Get());
         dc->SetDpi(96 * scale, 96 * scale);
+    }
+    HRESULT showPicture() {
+        ComPtr<ID3D11Texture2D> place;
+        POINT at{};
+        HRESULT hr = surface->BeginDraw(nullptr, IID_PPV_ARGS(&place), &at);
+        if (FAILED(hr)) return hr;
+        const D3D11_BOX all{0, 0, 0, pxW, pxH, 1};
+        immediate->CopySubresourceRegion(place.Get(), 0, UINT(at.x), UINT(at.y), 0, picture.Get(), 0, &all);
+        hr = surface->EndDraw();
+        return FAILED(hr) ? hr : comp->Commit();
     }
     void gpu() {
         const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -2160,31 +2175,16 @@ class Renderer {
         if (FAILED(hr)) check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, &immediate), "Create D3D11 device");
         ComPtr<IDXGIDevice> dxgi;
         check(d3d.As(&dxgi), "Query DXGI device");
-        ComPtr<IDXGIAdapter> adapter;
-        check(dxgi->GetAdapter(&adapter), "Get adapter");
-        ComPtr<IDXGIFactory2> dxFactory;
-        check(adapter->GetParent(IID_PPV_ARGS(&dxFactory)), "Get DXGI factory");
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = pxW; desc.Height = pxH; desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; desc.BufferCount = 2;
-        desc.Scaling = DXGI_SCALING_STRETCH; desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-        desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-        check(dxFactory->CreateSwapChainForComposition(d3d.Get(), &desc, nullptr, &swap), "Create composition swap chain");
-        ComPtr<IDXGISwapChain2> swap2;
-        if (SUCCEEDED(swap.As(&swap2))) { swap2->SetMaximumFrameLatency(1); frameReady = swap2->GetFrameLatencyWaitableObject(); }
         check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()), "Create D2D factory");
         ComPtr<ID2D1Device> device;
         check(factory->CreateDevice(dxgi.Get(), &device), "Create D2D device");
         check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc), "Create D2D context");
-        bindTarget();
-        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         check(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&comp)), "Create DirectComposition device");
         check(comp->CreateTargetForHwnd(hwnd, TRUE, &windowTarget), "Create composition target");
         check(comp->CreateVisual(&visual), "Create composition visual");
-        check(visual->SetContent(swap.Get()), "Set composition content");
         check(windowTarget->SetRoot(visual.Get()), "Set composition root");
-        check(comp->Commit(), "Commit composition");
+        bindTarget();
+        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if (!write) check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(write.GetAddressOf())), "Create DirectWrite");
         painter.init(dc.Get(), factory.Get(), write.Get());
     }
@@ -2196,8 +2196,7 @@ class Renderer {
         if (comp) comp->Commit();
         if (immediate) { immediate->ClearState(); immediate->Flush(); }
         target.Reset(); dc.Reset(); factory.Reset();
-        if (frameReady) { CloseHandle(frameReady); frameReady = nullptr; }
-        visual.Reset(); windowTarget.Reset(); comp.Reset(); swap.Reset();
+        visual.Reset(); windowTarget.Reset(); surface.Reset(); picture.Reset(); comp.Reset();
         immediate.Reset(); d3d.Reset();
     }
     void scheduleRecovery(HRESULT hr, const char* source) noexcept {
@@ -2329,16 +2328,9 @@ public:
             const double renderAt = lastFrame + period;
             const double idleUntil = stale ? nextPlace : std::min(nextPlace, lastNews + .35);
             if (busy && now >= renderAt) {
-                if (frameReady) {
-                    // Wait for DXGI to offer a back buffer instead of rechecking at 2 ms intervals.
-                    const HANDLE handles[] = {frameReady, g_wake};
-                    if (MsgWaitForMultipleObjectsEx(2, handles, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
-                        continue;
-                }
-                const double frameAt = frameReady ? clockNow() : now;
-                const double real = frameAt - lastStep;
+                const double real = now - lastStep;
                 motion.step(eff, real > .1 ? 1. / 60 : std::max(0., real));
-                lastStep = frameAt;
+                lastStep = now;
                 const double t0 = clockNow();
                 this->drawn = eff;
                 const HRESULT drawResult = draw();
@@ -2347,16 +2339,16 @@ public:
                     say("drawing stopped (0x%08lx)", static_cast<unsigned long>(drawResult));
                     return;
                 }
-                const HRESULT hr = swap->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
-                if (FAILED(hr) && hr != DXGI_ERROR_WAS_STILL_DRAWING) {
-                    if (lostDevice(hr)) { scheduleRecovery(hr, "Present"); continue; }
-                    say("present stopped (0x%08lx)", static_cast<unsigned long>(hr));
+                const HRESULT hr = showPicture();
+                if (FAILED(hr)) {
+                    if (lostDevice(hr)) { scheduleRecovery(hr, "Show"); continue; }
+                    say("showing stopped (0x%08lx)", static_cast<unsigned long>(hr));
                     return;
                 }
                 drawTime += clockNow() - t0;
                 ++frames;
-                lastFrame = frameAt;
-                dirty = hr == DXGI_ERROR_WAS_STILL_DRAWING;
+                lastFrame = now;
+                dirty = false;
                 if (!eff.show && !motion.entry.active() && motion.entry.x <= 0) setShown(false);
                 if (now - statFrom > 10) {
                     say("%d frames in %.0f s, %.2f ms each to draw", frames, now - statFrom, frames ? drawTime * 1000 / frames : 0.);
@@ -2609,7 +2601,7 @@ bool renderFeatureSheet(const wchar_t* pngPath, std::string* error) {
             dc->SetTransform(Matrix3x2F::Identity());
             painter.caption(L"CRASHED GEAR + HAZARDS + ALL 5 LAMPS + BLINKING LOW FUEL", 1920, 665);
         }
-        // 3. Bottom-Left: Electric Car Mode (Emerald EV PWR + ERS + 0-100 Launch Timer + Vehicle Banner)
+        // 3. Bottom-Left: Electric Car Mode (Emerald BATTERY + KERS + 0-100 Launch Timer + Vehicle Banner)
         {
             State s;
             s.show = true; s.theme = Minimal; s.style = Digital; s.units = 1;
@@ -2621,7 +2613,7 @@ bool renderFeatureSheet(const wchar_t* pngPath, std::string* error) {
             Motion m; m.settle(s); m.t = 1.3;
             painter.paint(s, m, Matrix3x2F::Scale(sc, sc) * Matrix3x2F::Translation(640 - digitalW * sc / 2, 870));
             dc->SetTransform(Matrix3x2F::Identity());
-            painter.caption(L"EV MODE (NEON) + EMERALD EV PWR / ERS + 0-100 LAUNCH TIMER", 640, 1340);
+            painter.caption(L"EV MODE (NEON) + EMERALD BATTERY / KERS + 0-100 LAUNCH TIMER", 640, 1340);
         }
         // 4. Bottom-Right: Dedicated Aviation Glass-Cockpit PFD (Helicopter Hover Drift + Horizon + Compass + ALT/VS)
         {

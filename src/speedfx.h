@@ -62,6 +62,7 @@ struct State {
     float fuel = 1.0f;          // 0..1 fuel or battery level
     bool showFuel = true;       // draw fuel / EV power gauge
     float nos = 1.0f;           // 0..1 N2O tank level
+    bool kers = false;          // the boost bar is KERS charge, whatever the car runs on
     bool nosActive = false;     // currently firing N2O boost
     bool showNos = true;        // draw N2O arc gauge
     float engineHealth = 1.0f;  // 0..1 engine health (1=pristine, <0.65 amber, <0.35 red)

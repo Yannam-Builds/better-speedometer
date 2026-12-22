@@ -10,7 +10,10 @@ namespace gearbox {
 struct Reading {
     bool found = false;       // the player's gearbox is known
     bool hasRpm = false;      // the engine speed came in recently
-    bool isElectric = false;  // electric powertrain (green power gauge)
+    bool isElectric = false;  // the game's own "electric" vehicle tag
+    bool hasKers = false;     // the KERS Boost part is fitted (C12 + 0xB4 > 0)
+    bool kersActive = false;  // its charge is being spent right now
+    float kers = 0;           // 0..1 (C12 + 0xB0 / C12 + 0xB4)
     bool hasNativeNos = false;// real VC nitrous tank (C12 + 0xA8 > 0)
     bool nativeNosActive = false; // C12 + 0xAC
     float nativeNos = 0;      // 0..1 (C12 + 0xA4 / C12 + 0xA8)
