@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/download-v1.0.0-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
+  <a href="https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/download-v1.0.1-f2f4f6?style=for-the-badge" alt="Download Better Speedometer"></a>
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@ Better Speedometer replaces Kerosene's plain speed box with a GPU-accelerated ra
 ## Install
 
 1. Close the game.
-2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.0) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
+2. Download `BetterSpeedometer.asi` from the [latest release](https://github.com/Yannam-Builds/better-speedometer/releases/tag/v1.0.1) and drop it into your runner's `mods` folder, next to `Kerosene.asi`.
 3. Start the game and open **Kerosene > Better Speedometer**. It's on by default.
 
 Play in **windowed or borderless** mode: the speedometer is drawn in its own small window over the game, so exclusive fullscreen hides it.
