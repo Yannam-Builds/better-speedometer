@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Yannam-Builds/better-speedometer/releases"><img src="https://img.shields.io/github/downloads/Yannam-Builds/better-speedometer/total?color=ff2d7a&label=downloads" alt="Total downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3C8D72" alt="GPL-3.0 license"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Windows-x64-4d8edb" alt="Windows x64"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Kerosene-add--on-6c647a" alt="Kerosene add-on"></a>
@@ -17,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> Â·
-  <a href="#themes">Themes</a> Â·
-  <a href="#settings">Settings</a> Â·
-  <a href="#gear-and-rpm">Gear and RPM</a> Â·
-  <a href="#build">Build</a> Â·
+  <a href="#install">Install</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#gear-and-rpm">Gear and RPM</a> ·
+  <a href="#build">Build</a> ·
   <a href="#credits">Credits</a>
 </p>
 
