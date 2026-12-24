@@ -19,7 +19,7 @@ if "%VICEHOOK_SDK%"=="" set "VICEHOOK_SDK=%~dp0..\..\Kerosene\sdk\vicehook"
 if "%KEROSENE_INCLUDE%"=="" set "KEROSENE_INCLUDE=%~dp0..\..\Kerosene\include"
 if not exist "%VICEHOOK_SDK%\inc\natives.h" (echo Can't find %VICEHOOK_SDK%\inc\natives.h & goto fail)
 lib /nologo /machine:x64 /def:"%VICEHOOK_SDK%\ViceHook.def" /out:ViceHook.lib >nul || goto fail
-cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /D_CRT_SECURE_NO_WARNINGS /I"%KEROSENE_INCLUDE%" /I"%VICEHOOK_SDK%\inc" better_speedometer.cpp gearbox.cpp speedfx.cpp /Fe:BetterSpeedometer.asi /link /NOLOGO ViceHook.lib user32.lib ole32.lib windowscodecs.lib
+cl /nologo %EXTRA% /std:c++17 /O2 /EHsc /MT /LD /utf-8 /D_CRT_SECURE_NO_WARNINGS /I"%KEROSENE_INCLUDE%" /I"%VICEHOOK_SDK%\inc" better_speedometer.cpp designs.cpp gearbox.cpp speedfx.cpp hud_draw.cpp hud_design.cpp /Fe:BetterSpeedometer.asi /link /NOLOGO ViceHook.lib user32.lib ole32.lib windowscodecs.lib
 if errorlevel 1 goto fail
 del *.obj BetterSpeedometer.exp BetterSpeedometer.lib ViceHook.lib 2>nul
 echo Built BetterSpeedometer.asi

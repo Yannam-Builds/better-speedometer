@@ -1,6 +1,6 @@
-// Better Speedometer: a Kerosene add-on. An animated speedometer drawn on the GPU in its own small window over the
-// game: five looks (Gran Turismo, Cyber, Street, Minimal, Midnight), analog or digital, with your car's real gear,
-// engine speed, wheel speed, G-force sway, crash-shattered gear glass, dashboard lamps, fuel/EV power, and N2O boost.
+// Better Speedometer: a Kerosene add-on. Animated speedometers drawn on the GPU in their own small window over the game,
+// with your vehicle's real gear, engine speed, lights, fuel and boost. Twenty designs, for cars, bikes, trucks, bicycles,
+// boats, planes and helicopters; every part of them can be moved, sized and switched off in the menu.
 //
 // Build with build.bat, then copy BetterSpeedometer.asi next to Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -9,43 +9,47 @@
 #include "kerosene_addon.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "natives.h"   // ViceHook SDK
+#include "designs.h"
 #include "gearbox.h"
 #include "speedfx.h"
+#include "vise.h"
 
 namespace {
 
-const char* const kStyles[] = {"Analog", "Digital"};
-const char* const kThemes[] = {"Gran Turismo", "Cyber", "Street", "Minimal", "Midnight"};
 const char* const kUnits[] = {"MPH", "KM/H", "M/S", "KT"};
 const float kPerMps[] = {2.2369363f, 3.6f, 1.f, 1.9438445f};
-const char* const kPlaces[] = {"Bottom Right", "Bottom Centre", "Bottom Left", "Top Right", "Top Left", "Custom"};
-const int kPlaceX[] = {97, 50, 3, 97, 3}, kPlaceY[] = {95, 97, 80, 5, 5};
 const char* const kDials[] = {"RPM when available", "Always speed"};
 const char* const kSpeedSources[] = {"Ground Speed", "Wheel Speed"};
-const char* const kAccents[] = {"Pink", "Red", "Orange", "Gold", "Lime", "Cyan", "Blue", "Purple", "White"};
-const unsigned kAccentRgb[] = {0xFF2D7A, 0xFF3B3B, 0xFF7A1A, 0xFFC531, 0x9BEA3A, 0x29D7FF, 0x4C7DFF, 0xB15CFF, 0xEDEDF2};
+const char* const kColors[] = {"The Design's Own", "Pink", "Red", "Orange", "Gold", "Lime", "Cyan", "Blue", "Purple", "White"};
+const unsigned kColorRgb[] = {0, 0xFF2D7A, 0xFF3B3B, 0xFF7A1A, 0xFFC531, 0x9BEA3A, 0x29D7FF, 0x4C7DFF, 0xB15CFF, 0xEDEDF2};
+const char* const kHideKeys[] = {"Off", "F6", "F7", "F8", "F9", "F10", "F11", "Home", "End"};
+const int kHideCodes[] = {0, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_HOME, VK_END};
 
 const KeroseneApiV1* g_api = nullptr;
 bool g_on = true, g_assists = true, g_sweep = true, g_shiftLights = true, g_perfectShift = true;
-bool g_adaptiveContrast = true, g_turnSignals = true, g_showFuel = true, g_showNos = true, g_nosBoost = true;
-bool g_vehBanner = true, g_autoKnots = true, g_autoTheme = false;
-bool g_launchTimer = true, g_flightTelemetry = true, g_perVehicleLooks = false;
-int g_style = 0, g_theme = 0, g_units = 1, g_place = 0, g_x = 97, g_y = 95, g_size = 100;
-int g_dialSize = 100, g_speedSize = 100, g_gearSize = 100, g_lampsSize = 100, g_gaugesSize = 100;
+bool g_dayShadow = true, g_turnSignals = true, g_showFuel = true, g_showNos = true, g_nosBoost = true;
+bool g_vehBanner = true, g_autoKnots = true;
+bool g_launchTimer = true, g_perVehicleLooks = false;
+bool g_parkFade = true, g_firstPersonHide = false, g_crashFlash = true, g_topFlicker = true, g_showWaypoint = true;
+int g_units = 1;
 int g_gforceStrength = 100;
-int g_dial = 0, g_speedSource = 0, g_accent = 0, g_opacity = 100;
-KeroItem g_placeItem = 0, g_xItem = 0, g_yItem = 0;
+int g_dial = 0, g_speedSource = 0, g_color = 0, g_opacity = 100, g_hideKey = 0;
 bool g_started = false, g_failed = false;
-double g_clock = 0, g_previewUntil = 0;
+double g_clock = 0, g_previewUntil = 0, g_previewFrom = 0;
+int g_previewKind = 0;
 double g_nextLogDrain = 0, g_nextVehicleCheck = 0;
 speedfx::State g_last;
 
@@ -70,7 +74,7 @@ bool g_modelIsBicycle = false;
 bool g_modelIsAirOrSea = false;
 bool g_modelIsAircraft = false;
 bool g_modelIsHelicopter = false;
-int g_modelAutoTheme = -1;
+int g_modelKind = 0;                       // what it is, for the design: see designs::Kind
 std::string g_modelTitle;
 double g_titleUntil = 0;
 // 0-100 km/h (0-60 mph) launch timer state
@@ -83,6 +87,20 @@ float g_altMeters = 0.f, g_vsMps = 0.f;
 float g_pitchDeg = 0.f, g_rollDeg = 0.f, g_headingDeg = 0.f;
 float g_driftX = 0.f, g_driftY = 0.f;
 double g_nextFlightCheck = 0;
+// Lamps, first person, waypoint, bike lean, trip
+struct Lamps { bool beam = false, locked = false, hood = false, trunk = false; } g_lampState;
+bool g_firstPerson = false, g_hiddenByKey = false, g_hideKeyDown = false;
+bool g_waypoint = false;
+Vector3 g_waypointAt{};
+float g_leanLeft = 0, g_leanRight = 0, g_grade = 0;
+double g_tripMetres = 0, g_tripSeconds = 0, g_fuelFromMetres = 0, g_rangeMetres = 0;
+float g_fuelFrom = -1, g_bestSpeed = 0;
+double g_hazardUntil = 0;
+bool g_moveAside = true;
+int g_aside = 0;
+double g_asideUntil = 0, g_nextAsideCheck = 0;
+double g_topSince = 0, g_parkedSince = 0, g_nextLampCheck = 0, g_nextWaypointCheck = 0;
+int g_crashes = 0;
 bool g_offroad = false;
 bool g_blinkL = false, g_blinkR = false;
 float g_daylight = 0.5f;
@@ -95,6 +113,7 @@ constexpr uint64_t kReadFuelNative = 0x9D3825FF88C2ACF0ull;
 constexpr uint64_t kGetLightsStateNative = 0x67AB7A0838693A63ull;
 constexpr uint32_t kLightIndicatorLeft   = 0xE91D4563u;
 constexpr uint32_t kLightIndicatorRight  = 0xF9C8D7FCu;
+constexpr uint32_t kLightFullbeam        = 0xE3A0BAC9u;
 
 // Exact VC 1.0.2.1 model key: low 64 bits of MurmurHash3_x64_128 (seed 0) of lower-case model name (matches Kerosene util.cpp)
 static inline uint64_t rotl64(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
@@ -152,11 +171,10 @@ struct VehicleIndexEntry {
     bool isAirOrSea = false;
     bool isAircraft = false;
     bool isHelicopter = false;
-    int autoTheme = -1; // -1: keep user theme
+    int kind = 0;
 };
-struct SavedLook { int style = 0, theme = 0, accent = 0; };
 std::unordered_map<uint64_t, VehicleIndexEntry> g_vehIndex;
-std::unordered_map<uint64_t, SavedLook> g_savedLooks;
+std::unordered_map<uint64_t, std::string> g_savedLooks;   // model key -> design
 std::unordered_set<uint64_t> g_evKeys, g_bikeKeys;
 std::wstring g_keroseneDir;
 bool g_indexLoaded = false;
@@ -165,19 +183,12 @@ void savePerVehicleLooks() {
     if (g_keroseneDir.empty()) return;
     std::ofstream out(g_keroseneDir + L"better_speedometer_cars.ini", std::ios::trunc);
     if (!out.is_open()) return;
-    out << "# Better Speedometer v1.0.0 per-vehicle saved looks (modelKeyHex=style,theme,accent)\n";
+    out << "# Better Speedometer: the design of each vehicle (model key=design)\n";
     for (const auto& kv : g_savedLooks) {
-        char buf[64];
-        snprintf(buf, sizeof buf, "0x%016llX=%d,%d,%d\n",
-                 static_cast<unsigned long long>(kv.first), kv.second.style, kv.second.theme, kv.second.accent);
-        out << buf;
+        char buf[24];
+        snprintf(buf, sizeof buf, "0x%016llX", static_cast<unsigned long long>(kv.first));
+        out << buf << '=' << kv.second << '\n';
     }
-}
-
-void rememberCurrentVehicleLook() {
-    if (!g_perVehicleLooks || !g_modelKey || g_clock < 0.5) return;
-    g_savedLooks[g_modelKey] = SavedLook{g_style, g_theme, g_accent};
-    savePerVehicleLooks();
 }
 
 void loadVehicleIndex() {
@@ -214,10 +225,12 @@ void loadVehicleIndex() {
             if (eq == std::string::npos) continue;
             try {
                 const uint64_t k = std::stoull(l.substr(0, eq), nullptr, 16);
+                std::string id = l.substr(eq + 1);
+                while (!id.empty() && (id.back() == '\r' || id.back() == ' ')) id.pop_back();
                 int st = 0, th = 0, ac = 0;
-                if (std::sscanf(l.c_str() + eq + 1, "%d,%d,%d", &st, &th, &ac) == 3) {
-                    g_savedLooks[k] = SavedLook{std::clamp(st, 0, 1), std::clamp(th, 0, speedfx::ThemeCount - 1), std::clamp(ac, 0, 8)};
-                }
+                if (std::sscanf(id.c_str(), "%d,%d,%d", &st, &th, &ac) == 3)   // 1.0: style, theme, accent
+                    id = std::string(st ? "D" : "A") + std::to_string(std::clamp(th, 0, 4) + 1);
+                if (!id.empty()) g_savedLooks[k] = id;
             } catch (...) {}
         }
     }
@@ -262,14 +275,15 @@ void loadVehicleIndex() {
         e.title = title;
         e.isElectric = g_evKeys.count(key) != 0 || g_evKeys.count(modelKey64(model)) != 0;
         e.isBicycle = g_bikeKeys.count(key) != 0 || g_bikeKeys.count(modelKey64(model)) != 0;
-        e.isHelicopter = (cat == "Helicopters");
-        e.isAircraft = e.isHelicopter || (cat == "Planes");
-        e.isAirOrSea = e.isAircraft || (cat == "Boats");
-        if (e.isElectric) e.autoTheme = speedfx::Cyber;
-        else if (cat == "Super") e.autoTheme = speedfx::Minimal;
-        else if (cat == "Sports") e.autoTheme = speedfx::GranTurismo;
-        else if (cat == "Muscle" || cat == "Sports Classics") e.autoTheme = speedfx::Street;
-        else if (cat == "Motorcycles & Bicycles" || cat == "Off-Road") e.autoTheme = speedfx::Midnight;
+        // The list keeps police and military ones apart from the rest of their kind.
+        auto named = [&](std::initializer_list<const char*> all) { return std::any_of(all.begin(), all.end(), [&](const char* n) { return model == n; }); };
+        e.isHelicopter = cat == "Helicopters" || named({"buzzard", "cargobob", "polmav", "valkyrie"});
+        e.isAircraft = e.isHelicopter || cat == "Planes" || model == "lazer";
+        const bool boat = cat == "Boats" || named({"coastguard", "dinghy", "lurepredator", "rhode"});
+        e.isAirOrSea = e.isAircraft || boat;
+        const bool cart = model == "caddy" || model == "caddy2" || model == "airtug" || model == "golfcarthotrod" || model == "forklift";
+        e.kind = e.isHelicopter ? designs::Heli : e.isAircraft ? designs::Plane : boat ? designs::Boat : e.isBicycle ? designs::Bicycle
+            : cat == "Motorcycles & Bicycles" && model != "mobilityscooter" ? designs::Bike : (cat == "Industrial & Utility" && !cart) || named({"airbus", "bus2", "coach", "rentalbus", "firetruk2"}) ? designs::Truck : designs::Car;
         g_vehIndex.emplace(key, std::move(e));
     }
 }
@@ -291,22 +305,135 @@ bool readVehicleFuel(Entity car, float& outFill) {
     outFill = std::clamp(lvl[0] / cap[0], 0.f, 1.f);
     return true;
 }
+// The game's angles are radians: pitch up, roll right, heading counter-clockwise from north. Out come degrees, with the
+// heading clockwise (0 north, 90 east).
 bool readAircraftAttitude(Entity car, float& outPitch, float& outRoll, float& outHeading) {
+    constexpr float kDeg = 57.2957795f;
     __try {
         const Vector3 rot = ENTITY::GET_ENTITY_ROTATION(car, 2);
         const float hdg = ENTITY::GET_ENTITY_HEADING(car);
-        if (std::isfinite(rot.x)) outPitch = std::clamp(rot.x, -89.f, 89.f);
-        if (std::isfinite(rot.y)) outRoll = std::clamp(rot.y, -180.f, 180.f);
+        if (std::isfinite(rot.x)) outPitch = std::clamp(rot.x * kDeg, -89.f, 89.f);
+        if (std::isfinite(rot.y)) outRoll = std::remainder(rot.y * kDeg, 360.f);
         if (std::isfinite(hdg)) {
-            // Convert GTA CCW-from-North heading to standard aviation CW-from-North (0=N, 90=E, 180=S, 270=W)
-            float cw = std::fmod(360.f - hdg, 360.f);
-            if (cw < 0.f) cw += 360.f;
-            outHeading = cw;
+            const float cw = std::remainder(-hdg * kDeg, 360.f);
+            outHeading = cw < 0 ? cw + 360.f : cw;
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+bool readVehicleLamps(Entity car, Lamps& out) {
+    __try {
+        Lamps now;
+        now.beam = vh::invoke<BOOL>(kGetLightsStateNative, car, kLightFullbeam) != 0;
+        now.locked = VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS(car) >= 2;
+        now.hood = vh::invoke<float>(0x098A5D55219FEBD4ull, car, 4) > .05f;    // how far a door is open: 4 hood, 5 trunk
+        now.trunk = vh::invoke<float>(0x098A5D55219FEBD4ull, car, 5) > .05f;
+        out = now;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool readFirstPerson() {   // also while a car's phone is held up to the camera
+    __try { return CAM::IS_FIRST_PERSON_CAMERA_ACTIVE(TRUE, TRUE, TRUE) != 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool readWaypoint(Vector3& at) {
+    __try {
+        if (!HUD::IS_WAYPOINT_ACTIVE()) return false;
+        at = MAP::_GET_WAYPOINT_COORDS();
+        return std::isfinite(at.x) && std::isfinite(at.y);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Whether the game shows a phone call's card, or the phone itself, in the lower right corner.
+bool readTalking(Entity me, Entity car) {
+    __try {
+        // Someone to talk to in the car: then only talking on the phone counts.
+        bool company = false;
+        for (int seat = -1; seat < 4 && !company; ++seat) { const Entity p = VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, seat); company = p.valid() && std::memcmp(&p, &me, sizeof p) != 0; }
+        const bool talking = vh::invoke<BOOL>(0xEE263907AB4E780Eull, me, FALSE) || vh::invoke<BOOL>(0xEE263907AB4E780Eull, me, TRUE);
+        return talking && (!company || PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, FALSE));
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+#ifdef UI_PROBE
+// A test build only: writes down what the game says of its prompts, calls and the phone, whenever that changes.
+void logInfo(const std::string& t);
+constexpr int kProbeHandles = 512;
+bool readPrompt(int handle, bool& valid, bool& enabled) {
+    __try {
+        valid = vh::invoke<BOOL>(0x22EA7656CB8B9604ull, handle) != 0;
+        enabled = valid && vh::invoke<BOOL>(0x4A7480D7F2FF1220ull, handle) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool readTalk(Entity me, bool& any, bool& own, bool& phoneTask) {
+    __try {
+        any = vh::invoke<BOOL>(0xEE263907AB4E780Eull, me, FALSE) != 0;
+        own = vh::invoke<BOOL>(0xEE263907AB4E780Eull, me, TRUE) != 0;
+        phoneTask = PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, FALSE) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void probe() {
+    static double next = 0;
+    static std::string before;
+    static int lines = 0;
+    static bool off = false;
+    if (off || g_clock < next || lines > 1500) return;
+    next = g_clock + .25;
+    static double nextAngles = 0;
+    if (g_last.show && g_clock >= nextAngles) {
+        nextAngles = g_clock + 3;
+        char line[160];
+        snprintf(line, sizeof line, "angles: pitch %.0f roll %.0f heading %.0f slope %.0f waypoint %d turn %.0f distance %.0f", g_last.pitch, g_last.roll, g_last.heading, g_last.grade, int(g_last.waypoint), g_last.waypointTurn, g_last.waypointDist);
+        logInfo(line);
+    }
+    std::string now;
+    int count = 0;
+    for (int h = 0; h < kProbeHandles; ++h) {
+        bool valid = false, enabled = false;
+        if (!readPrompt(h, valid, enabled)) { off = true; logInfo("ui probe: reading a prompt failed, stopped"); return; }
+        if (valid && ++count <= 40) now += " " + std::to_string(h) + (enabled ? "+" : "-");
+    }
+    bool any = false, own = false, phoneTask = false;
+    readTalk(PLAYER::PLAYER_PED_ID(), any, own, phoneTask);
+    bool connected = false;
+    const int callUp = vise::callScreen(connected);
+    using OpenFn = BOOL (*)();
+    static const OpenFn open = [] { HMODULE hook = GetModuleHandleW(L"ViceHook.dll"); return hook ? reinterpret_cast<OpenFn>(GetProcAddress(hook, "phoneScreenOpen")) : nullptr; }();
+    now = "talk=" + std::to_string(any) + std::to_string(own) + " phoneTask=" + std::to_string(phoneTask) + " phoneOpen=" + (open ? std::to_string(open() != FALSE) : "?") + " callScreen=" + std::to_string(callUp) + (connected ? "c" : "") + " firstPerson=" + std::to_string(readFirstPerson()) + " inCar=" + std::to_string(g_last.show) + " prompts(" + std::to_string(count) + "):" + now;
+    if (now == before) return;
+    before = now;
+    ++lines;
+    logInfo("ui probe: " + now);
+}
+#endif
+
+constexpr int kHideForPhone = 100;                          // no way around it: gone while it lasts
+int readAside(Entity me, Entity car) {
+    // ViceHook's own answers, from the copy that runs this add-on; older ones can't tell of a call.
+    struct Call { int state; int rest[12]; };
+    using CallFn = int (*)(Call*);
+    using OpenFn = BOOL (*)();
+    static CallFn call = nullptr;
+    static OpenFn open = nullptr;
+    static bool looked = false;
+    if (!looked) {
+        looked = true;
+        if (HMODULE hook = GetModuleHandleW(L"ViceHook.dll")) { call = reinterpret_cast<CallFn>(GetProcAddress(hook, "phoneCall")); open = reinterpret_cast<OpenFn>(GetProcAddress(hook, "phoneScreenOpen")); }
+    }
+    const bool phone = open && open();
+    if (phone && readFirstPerson()) return kHideForPhone;    // the phone fills the middle of the screen there
+    Call now{};
+    bool connected = false;
+    int told = call ? call(&now) : -1;
+    if (told <= 0) told = std::max(told, vise::callScreen(connected));
+    if (told > 0 || (told < 0 && readTalking(me, car))) return speedfx::ForCall;
+    return phone ? speedfx::ForPhone : speedfx::Stay;
 }
 
 bool readVehicleIndicators(Entity car, bool& outLeft, bool& outRight) {
@@ -322,7 +449,9 @@ bool readVehicleIndicators(Entity car, bool& outLeft, bool& outRight) {
 }
 
 void maybePreview(double seconds) {
-    if (g_clock > 0.5) g_previewUntil = g_clock + seconds;
+    if (g_clock <= 0.5 || (g_last.show && g_clock >= g_previewUntil)) return;   // in a vehicle the real thing is on screen
+    if (g_clock >= g_previewUntil) g_previewFrom = g_clock;
+    g_previewUntil = std::max(g_previewUntil, g_clock + seconds);
 }
 
 bool gameHasFocus() {
@@ -368,6 +497,11 @@ bool cleanMode() {
     return g_api && KEROSENE_API_HAS(g_api, get_state) && (g_api->get_state(g_api->context) & KEROSENE_STATE_CLEAN_MODE);
 }
 
+// The game's own class of a vehicle, 0 to 29; -1 when it can't be read.
+int readVehicleClass(Entity car) {
+    __try { const int c = vh::invoke<int>(0xB9A1D69F41F0839Eull, car); return c >= 0 && c < 30 ? c : -1; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
 void resetVehicleState(Entity car) {
     g_car = car;
     g_hasPrevVel = false;
@@ -388,7 +522,7 @@ void resetVehicleState(Entity car) {
     g_modelIsAirOrSea = false;
     g_modelIsAircraft = false;
     g_modelIsHelicopter = false;
-    g_modelAutoTheme = -1;
+    g_modelKind = designs::Car;
     g_modelTitle.clear();
     g_titleUntil = 0;
     g_launchState = 0;
@@ -401,6 +535,13 @@ void resetVehicleState(Entity car) {
     g_nextFlightCheck = 0;
     g_offroad = false;
     g_blinkL = g_blinkR = false;
+    g_lampState = {};
+    g_leanLeft = g_leanRight = g_grade = 0;
+    g_tripMetres = g_tripSeconds = g_fuelFromMetres = g_rangeMetres = 0;
+    g_fuelFrom = -1;
+    g_bestSpeed = 0;
+    g_topSince = g_parkedSince = 0;
+    g_nextLampCheck = 0;
     g_nextRoadCheck = 0;
     g_nextFuelCheck = 0;
     g_nextHealthCheck = 0;
@@ -418,17 +559,34 @@ void resetVehicleState(Entity car) {
             g_modelIsAirOrSea = it->second.isAirOrSea;
             g_modelIsAircraft = it->second.isAircraft;
             g_modelIsHelicopter = it->second.isHelicopter;
-            g_modelAutoTheme = it->second.autoTheme;
+            g_modelKind = it->second.kind;
         } else {
             g_modelIsElectric = g_evKeys.count(g_modelKey) != 0;
             g_modelIsBicycle = g_bikeKeys.count(g_modelKey) != 0;
+            if (g_modelIsBicycle) g_modelKind = designs::Bicycle;
         }
+        // The game knows best what flies and what floats. Its other classes only fill in for vehicles the list doesn't have.
+        const int kind = readVehicleClass(car);
+        const bool listed = it != g_vehIndex.end();
+        if (kind == 14 || kind == 15 || kind == 16) {
+            g_modelIsHelicopter = kind == 15;
+            g_modelIsAircraft = kind != 14;
+            g_modelIsAirOrSea = true;
+            g_modelIsBicycle = false;
+            g_modelKind = kind == 15 ? designs::Heli : kind == 16 ? designs::Plane : designs::Boat;
+        } else if (!listed && !g_modelIsBicycle) {
+            if (kind == 13) { g_modelIsBicycle = true; g_modelKind = designs::Bicycle; }
+            else if (kind == 8) g_modelKind = designs::Bike;
+            else if (kind == 10 || kind == 20) g_modelKind = designs::Truck;
+        }
+        static const char* const kNames[] = {"car", "motorcycle", "truck", "bicycle", "boat", "plane", "helicopter"};
+        logInfo("better speedometer: " + (g_modelTitle.empty() ? std::string("this vehicle") : g_modelTitle) + " counts as a " + kNames[std::clamp(g_modelKind, 0, 6)] + " (the game's class " + std::to_string(kind) + (listed ? ")" : ", not in vehicles.txt)"));
         if (g_vehBanner && !g_modelTitle.empty()) g_titleUntil = g_clock + 3.2;
     }
 }
 
 // A made-up drive for Preview: launch through four gears with shifts, N2O burst, and G-force sway.
-void previewValues(speedfx::State& s, double t) {
+void previewValues(speedfx::State& s, double t, int kind) {
     const double shiftAt[] = {0, 1.4, 2.7, 4.0, 99};
     int gear = 1;
     while (t >= shiftAt[gear]) ++gear;
@@ -443,10 +601,23 @@ void previewValues(speedfx::State& s, double t) {
     s.nosActive = t > 1.8 && t < 3.6;
     s.nos = float(std::clamp(1.0 - std::max(0.0, t - 1.8) * 0.25, 0.25, 1.0));
     s.fuel = 0.78f;
-    s.tcs = t < 1.1;
+    s.skid = t < 1.1;
+    s.highBeam = true;
+    s.throttle = t < 4.6 ? 1.f : 0.f; s.brake = t < 4.6 ? 0.f : 1.f;
+    s.range = 450; s.trip = 4.2f; s.average = 62; s.best = s.speed;
+    s.waypoint = g_showWaypoint; s.waypointTurn = float(std::sin(t) * 60); s.waypointDist = float(900 - t * 60);
     s.abs = t > 4.4;
     s.latG = float(std::sin(t * 2.0) * 0.65);
     s.lonG = t < 4.0 ? 0.65f : -0.7f;
+    if (kind == designs::Bike) { s.roll = float(std::sin(t * 1.3) * 42); s.leanLeft = -38; s.leanRight = 41; }
+    if (kind == designs::Bicycle) { s.hasGear = s.hasRpm = s.showFuel = s.showNos = false; s.speed *= .15f; s.topSpeed *= .2f; }
+    if (kind == designs::Truck) { s.speed *= .5f; s.topSpeed *= .5f; }
+    s.grade = float(std::sin(t) * 6);
+    if (kind == designs::Boat || kind == designs::Plane || kind == designs::Heli) {
+        s.hasGear = s.showNos = s.lamps = false;
+        s.units = 3; s.speed = float(std::min(t, 4.6) * (kind == designs::Boat ? 10 : 32)); s.topSpeed = kind == designs::Boat ? 60.f : 200.f;
+        s.pitch = float(std::sin(t) * 8); s.roll = float(std::sin(t * .8) * (kind == designs::Boat ? 7 : 22)); s.heading = float(40 + t * 6); s.altitude = float(400 + t * 22); s.climb = 22;
+    }
 }
 
 void KEROSENE_CALL onTick(void*, double dt) {
@@ -456,6 +627,10 @@ void KEROSENE_CALL onTick(void*, double dt) {
         for (auto& line : speedfx::takeLog()) logInfo(line);
         logInfo(gearbox::takeLog());
     }
+    designs::tick();
+#ifdef UI_PROBE
+    probe();
+#endif
     if (!g_on || g_failed) {
         if (g_last.show) {
             g_last.show = false;
@@ -471,22 +646,28 @@ void KEROSENE_CALL onTick(void*, double dt) {
     if (!preview && !g_last.show && g_clock < g_nextVehicleCheck) return;
 
     speedfx::State s;
-    s.theme = g_theme; s.style = g_style; s.units = g_units;
-    s.x = float(g_x); s.y = float(g_y); s.size = float(g_size);
-    s.dialScale = g_dialSize / 100.f; s.speedScale = g_speedSize / 100.f;
-    s.gearScale = g_gearSize / 100.f; s.lampsScale = g_lampsSize / 100.f;
-    s.gaugesScale = g_gaugesSize / 100.f;
-    s.assists = g_assists; s.sweep = g_sweep; s.shiftLights = g_shiftLights; s.perfectShift = g_perfectShift;
-    s.gforceScale = g_gforceStrength / 100.f; s.daylight = g_adaptiveContrast ? g_daylight : 0.5f;
-    s.showFuel = g_showFuel; s.showNos = g_showNos;
-    s.accent = kAccentRgb[g_accent]; s.opacity = g_opacity / 100.f;
+    s.units = g_units;
+    s.sweep = g_sweep; s.shiftLights = g_shiftLights; s.perfectShift = g_perfectShift;
+    s.sway = g_gforceStrength / 100.f;
+    s.daylight = g_dayShadow && g_daylight > .6f;
+    s.showFuel = g_showFuel; s.showNos = g_showNos; s.lamps = g_assists;
+    s.accent = kColorRgb[g_color]; s.opacity = g_opacity / 100.f;
 
+    // The hide key, for photos and videos
+    if (const int key = kHideCodes[g_hideKey]) {
+        const bool down = (GetAsyncKeyState(key) & 0x8000) != 0 && gameHasFocus();
+        if (down && !g_hideKeyDown) g_hiddenByKey = !g_hiddenByKey;
+        g_hideKeyDown = down;
+    } else g_hiddenByKey = false;
+
+    int kind = g_previewKind;
+    std::string wanted;
     const Entity ped = preview ? Entity{} : PLAYER::PLAYER_PED_ID();
     const bool seated = !preview && PED::IS_PED_SITTING_IN_ANY_VEHICLE(ped);
 
     if (preview) {
         s.show = true;
-        previewValues(s, std::max(0.0, 6.0 - (g_previewUntil - g_clock)));
+        previewValues(s, std::fmod(std::max(0.0, g_clock - g_previewFrom), 6.0), kind);
     } else if (seated && !cleanMode() && !CAM::IS_SCREEN_FADED_OUT() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()) {
         const Entity car = PED::GET_VEHICLE_PED_IS_USING(ped, FALSE);
         if (car.valid() && ENTITY::DOES_ENTITY_EXIST(car)) {
@@ -496,59 +677,90 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.show = true;
             const int effUnits = (g_autoKnots && g_modelIsAirOrSea) ? 3 : g_units;
             s.units = effUnits;
+            kind = g_modelKind;
             if (g_perVehicleLooks && g_modelKey) {
-                auto lit = g_savedLooks.find(g_modelKey);
-                if (lit != g_savedLooks.end()) {
-                    s.style = lit->second.style;
-                    s.theme = lit->second.theme;
-                    s.accent = kAccentRgb[lit->second.accent];
-                } else if (g_autoTheme && g_modelAutoTheme >= 0) {
-                    s.theme = g_modelAutoTheme;
-                }
-            } else if (g_autoTheme && g_modelAutoTheme >= 0) {
-                s.theme = g_modelAutoTheme;
+                const auto own = g_savedLooks.find(g_modelKey);
+                if (own != g_savedLooks.end()) wanted = own->second;
             }
             s.topSpeed = g_cachedTopMps * kPerMps[effUnits];
 
-            // Vehicle entry title banner (fades in 0.25s, holds 2.2s, fades out 0.75s)
+            // Vehicle entry title banner (slides in, holds, fades out over 0.75s)
             if (g_vehBanner && !g_modelTitle.empty() && g_clock < g_titleUntil) {
                 const double rem = g_titleUntil - g_clock;
-                const double elapsed = 3.2 - rem;
-                const float fadeIn = float(std::clamp(elapsed / 0.25, 0.0, 1.0));
-                const float fadeOut = float(std::clamp(rem / 0.75, 0.0, 1.0));
-                s.vehicleNameAlpha = std::min(fadeIn, fadeOut);
+                s.vehicleNameAlpha = float(std::clamp(rem / 0.75, 0.0, 1.0));
                 snprintf(s.vehicleName, sizeof s.vehicleName, "%s", g_modelTitle.c_str());
             }
 
-            // Dedicated Aviation Glass-Cockpit PFD for Planes & Helicopters OR 0-100 / 0-60 Launch Timer for cars
-            if (g_flightTelemetry && g_modelIsAircraft) {
-                s.flightHud = true;
-                s.isHelicopter = g_modelIsHelicopter;
-                const bool useFeet = (g_units == 0);
-                s.altFeet = useFeet;
-                if (g_clock >= g_nextFlightCheck) {
-                    g_nextFlightCheck = g_clock + 0.033; // ~30 Hz smooth attitude & altitude
+            // Which way it points, for every vehicle: a plane's attitude, a bike's lean, a boat's rocking, the road's slope
+            const float fdt = float(std::clamp(dt, 0.001, 0.1));
+            if (g_clock >= g_nextFlightCheck) {
+                g_nextFlightCheck = g_clock + 0.016;
+                readAircraftAttitude(car, g_pitchDeg, g_rollDeg, g_headingDeg);
+                if (g_modelIsAircraft) {
                     const Vector3 pos = ENTITY::GET_ENTITY_COORDS(car, TRUE);
                     const Vector3 wv = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, car, FALSE);
                     if (std::isfinite(pos.z)) g_altMeters = std::max(0.f, pos.z);
                     if (std::isfinite(wv.z)) g_vsMps = wv.z;
-                    readAircraftAttitude(car, g_pitchDeg, g_rollDeg, g_headingDeg);
-                    if (g_modelIsHelicopter) {
-                        const Vector3 lv = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, car, TRUE);
-                        if (std::isfinite(lv.x) && std::isfinite(lv.y)) {
-                            g_driftX = std::clamp(lv.x / 12.f, -1.f, 1.f);
-                            g_driftY = std::clamp(lv.y / 12.f, -1.f, 1.f);
-                        }
-                    }
                 }
-                s.altVal = useFeet ? g_altMeters * 3.28084f : g_altMeters;
-                s.vsVal = useFeet ? g_vsMps * 3.28084f : g_vsMps;
-                s.pitchDeg = g_pitchDeg;
-                s.rollDeg = g_rollDeg;
-                s.headingDeg = g_headingDeg;
-                s.driftX = g_driftX;
-                s.driftY = g_driftY;
-            } else if (g_launchTimer && !g_modelIsAirOrSea && !g_modelIsBicycle) {
+                if (g_modelIsHelicopter) {
+                    const Vector3 lv = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, car, TRUE);
+                    if (std::isfinite(lv.x) && std::isfinite(lv.y)) { g_driftX = std::clamp(lv.x / 12.f, -1.f, 1.f); g_driftY = std::clamp(lv.y / 12.f, -1.f, 1.f); }
+                }
+            }
+            s.feet = g_units == 0;
+            s.altitude = s.feet ? g_altMeters * 3.28084f : g_altMeters;
+            s.climb = s.feet ? g_vsMps * 3.28084f : g_vsMps;
+            s.pitch = g_pitchDeg; s.roll = g_rollDeg; s.heading = g_headingDeg; s.driftX = g_driftX; s.driftY = g_driftY;
+            const float slope = std::tan(std::clamp(g_pitchDeg, -35.f, 35.f) * 3.14159265f / 180) * 100;
+            g_grade += (slope - g_grade) * std::min(1.f, fdt * 3);
+            s.grade = g_grade;
+            if (kind == designs::Bike && safeGround > 4 && std::abs(g_rollDeg) < 70) { g_leanLeft = std::min(g_leanLeft, g_rollDeg); g_leanRight = std::max(g_leanRight, g_rollDeg); }
+            s.leanLeft = g_leanLeft; s.leanRight = g_leanRight;
+
+            // Trip, average and the fuel's range, worked out from what's been driven since getting in
+            const double perUnit = effUnits == 0 ? 1609.344 : 1000.0;
+            g_tripMetres += safeGround * fdt;
+            if (safeGround > .5f) g_tripSeconds += fdt;
+            s.trip = float(g_tripMetres / perUnit);
+            s.average = g_tripSeconds > 1 ? float(g_tripMetres / g_tripSeconds * kPerMps[effUnits]) : 0.f;
+            s.range = float(g_rangeMetres / perUnit);
+            g_bestSpeed = std::max(g_bestSpeed, safeGround);
+            s.best = g_bestSpeed * kPerMps[effUnits];
+            s.launch = g_launchLastSec;
+
+            if (g_clock >= g_nextWaypointCheck) { g_nextWaypointCheck = g_clock + .25; g_waypoint = g_showWaypoint && readWaypoint(g_waypointAt); }
+            if (g_waypoint) {
+                const Vector3 pos = ENTITY::GET_ENTITY_COORDS(car, TRUE);
+                const float dx = g_waypointAt.x - pos.x, dy = g_waypointAt.y - pos.y;
+                s.waypoint = true;
+                s.waypointDist = std::hypot(dx, dy);
+                s.waypointTurn = std::remainder(std::atan2(dx, dy) * 57.29578f - g_headingDeg, 360.f);
+            }
+
+            if (g_moveAside && g_clock >= g_nextAsideCheck) {
+                g_nextAsideCheck = g_clock + .1;
+                const int now = readAside(ped, car);
+                if (now != speedfx::Stay) {
+                    if (now != g_aside) logInfo(now == speedfx::ForCall ? "better speedometer: moved up for a call" : now == speedfx::ForPhone ? "better speedometer: moved aside for the phone" : "better speedometer: hidden while the phone is up in first person");
+                    g_aside = now;
+                    g_asideUntil = g_clock + (now == speedfx::ForCall ? 3.5 : .3);   // a call's card stays a moment after it ends
+                }
+                else if (g_clock >= g_asideUntil) g_aside = speedfx::Stay;
+            }
+            s.aside = g_moveAside && g_aside != kHideForPhone ? g_aside : int(speedfx::Stay);
+
+            // It gets out of the way: half gone when parked for a moment, gone in first person if you like
+            if (safeGround > .8f) g_parkedSince = 0; else if (g_parkedSince == 0) g_parkedSince = g_clock;
+            if (g_parkFade && g_parkedSince > 0 && g_clock - g_parkedSince > 4) s.dim = .45f;
+            if (g_clock >= g_nextLampCheck) {
+                g_nextLampCheck = g_clock + .15;
+                if (g_assists && !g_modelIsAirOrSea && !g_modelIsBicycle && !readVehicleLamps(car, g_lampState)) g_lampState = {};
+                g_firstPerson = g_firstPersonHide && readFirstPerson();
+            }
+            s.highBeam = g_lampState.beam; s.locked = g_lampState.locked; s.hood = g_lampState.hood; s.trunk = g_lampState.trunk;
+            if (g_firstPerson || (g_moveAside && g_aside == kHideForPhone)) s.dim = 0;
+
+            if (g_launchTimer && !g_modelIsAirOrSea && !g_modelIsBicycle) {
                 const bool mphMode = (effUnits == 0);
                 const float targetMps = mphMode ? 26.8224f : 27.7778f; // 60 mph or 100 km/h
                 if (safeGround < 0.35f) {
@@ -569,17 +781,15 @@ void KEROSENE_CALL onTick(void*, double dt) {
                 }
                 if (g_clock < g_launchResultUntil && g_launchLastSec > 0.f) {
                     const double rem = g_launchResultUntil - g_clock;
-                    const double shownFor = 4.5 - rem;
-                    s.subBannerAlpha = float(std::min(std::clamp(shownFor / 0.20, 0.0, 1.0), std::clamp(rem / 0.75, 0.0, 1.0)));
-                    s.subBannerAccent = true;
-                    snprintf(s.subBanner, sizeof s.subBanner, "%s  %.2fs", g_launchWasMph ? "0-60" : "0-100", g_launchLastSec);
+                    s.resultAlpha = float(std::clamp(rem / 0.75, 0.0, 1.0));
+                    snprintf(s.result, sizeof s.result, "%s   %.2f s", g_launchWasMph ? "0-60" : "0-100", g_launchLastSec);
                 }
             }
 
             const auto r = gearbox::update(&car, safeGround, g_modelKey);
             s.hasGear = r.found && !g_modelIsBicycle && !g_modelIsAirOrSea;
             s.gear = r.gear;
-            s.isElectric = r.isElectric || g_modelIsElectric;
+            s.electric = r.isElectric || g_modelIsElectric;
             s.hasRpm = r.hasRpm && g_dial == 0 && !g_modelIsBicycle;
             if (s.hasRpm) {
                 s.rpm = r.rpm;
@@ -588,7 +798,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
                 s.redlineRpm = std::round(r.limitRpm * .9f / 250) * 250;
             }
             // Smart category filtering: hide car-only assist lamps on boats/planes/helicopters/bicycles
-            if (g_modelIsAirOrSea || g_modelIsBicycle) s.assists = false;
+            if (g_modelIsAirOrSea || g_modelIsBicycle) s.lamps = false;
 
             // Ground Speed vs Wheel Speed (shows real wheelspin on launch/burnouts)
             const bool useWheel = g_speedSource == 1 && !g_modelIsAirOrSea && !g_modelIsBicycle && r.wheelSpeedMps >= 0.f && std::isfinite(r.wheelSpeedMps);
@@ -596,12 +806,11 @@ void KEROSENE_CALL onTick(void*, double dt) {
             s.speed = dispMps * kPerMps[effUnits];
 
             // Only sample inputs and velocity for features that use them on this vehicle.
-            const bool showAssists = s.assists && !s.flightHud;
+            const bool showAssists = s.lamps;
             const bool boostFallback = g_nosBoost && !r.hasNativeNos && !r.hasKers && !g_modelIsBicycle;
-            const bool needVelocity = showAssists || boostFallback || (!s.flightHud && s.gforceScale > .01f);
+            const bool needVelocity = showAssists || boostFallback || (!g_modelIsAircraft && s.sway > .01f);
             const Vector3 lv = needVelocity ? vh::invoke<Vector3>(0x95BE623A0D24F67Eull, car, TRUE) : Vector3{};
             const bool validVelocity = needVelocity && std::isfinite(lv.x) && std::isfinite(lv.y);
-            const float fdt = float(std::clamp(dt, 0.001, 0.1));
             if (g_hasPrevVel && validVelocity) {
                 const float rawLatG = (lv.x - g_prevLocalVel.x) / (fdt * 9.81f);
                 const float rawLonG = (lv.y - g_prevLocalVel.y) / (fdt * 9.81f);
@@ -615,25 +824,29 @@ void KEROSENE_CALL onTick(void*, double dt) {
             if (validVelocity) g_prevLocalVel = lv;
             else if (!needVelocity) g_latG = g_lonG = 0.f;
             g_hasPrevVel = validVelocity;
+            if (g_modelIsAircraft) g_latG = g_lonG = 0.f;
             s.latG = g_latG;
             s.lonG = g_lonG;
 
             // Inputs for Handbrake (P), Brake (ABS), and N2O Boost (Left Shift / LB)
-            const bool focused = (showAssists || boostFallback) && gameHasFocus();
+            const bool needThrottle = g_modelIsAirOrSea;
+            const bool focused = (showAssists || boostFallback || needThrottle) && gameHasFocus();
             XINPUT_GAMEPAD pad{};
             const bool hasPad = focused && readPad(pad);
             const bool handbrakeKey = showAssists && focused && ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 || (hasPad && (pad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0));
             const bool brakeKey = focused && ((GetAsyncKeyState('S') & 0x8000) != 0 || (hasPad && pad.bLeftTrigger > 35));
             const bool nosKey = focused && boostFallback && ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (hasPad && (pad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0));
 
+            s.throttle = focused ? std::max((GetAsyncKeyState('W') & 0x8000) != 0 ? 1.f : 0.f, hasPad ? pad.bRightTrigger / 255.f : 0.f) : 0.f;
+            s.brake = brakeKey ? 1.f : 0.f;
             s.handbrake = handbrakeKey;
             s.abs = (brakeKey && lv.y > 1.5f) || g_lonG < -0.50f;
             const bool wheelSpin = r.wheelSpeedMps > safeGround * 1.18f && r.wheelSpeedMps > 4.5f;
             const bool sideSlip = std::abs(lv.x) > 2.2f && safeGround > 5.0f;
-            s.tcs = wheelSpin || sideSlip;
+            s.skid = wheelSpin || sideSlip;
 
             // Adaptive day/night contrast from VC's in-game clock (~1 Hz)
-            if (g_adaptiveContrast && g_clock >= g_nextClockCheck) {
+            if (g_dayShadow && g_clock >= g_nextClockCheck) {
                 g_nextClockCheck = g_clock + 1.0;
                 const int hr = CLOCK::GET_CLOCK_HOURS();
                 const int mn = CLOCK::GET_CLOCK_MINUTES();
@@ -644,7 +857,6 @@ void KEROSENE_CALL onTick(void*, double dt) {
                 else if (h <= 16.5f) g_daylight = 1.f;
                 else g_daylight = (21.f - h) / 4.5f;
             }
-            s.daylight = g_adaptiveContrast ? g_daylight : 0.5f;
 
             // Turn Signals — read-only sync with the car's REAL native indicator bulbs (D-pad / game / external mods)
             // Reads live indicator bulb state (C1C + 0x20: 0xE91D4563 left, 0xF9C8D7FC right) at 50 Hz.
@@ -660,6 +872,8 @@ void KEROSENE_CALL onTick(void*, double dt) {
             }
             s.blinkLeft = g_turnSignals && g_blinkL;
             s.blinkRight = g_turnSignals && g_blinkR;
+            if (g_blinkL && g_blinkR) g_hazardUntil = g_clock + .9;   // both at once: the hazard lights
+            s.hazard = g_clock < g_hazardUntil;
 
             // Off-road surface detection (~2.5 Hz, same native as VehicleAdditionals)
             if (showAssists && g_clock >= g_nextRoadCheck) {
@@ -703,6 +917,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
                 if (g_prevEngHealth - health > 0.05f && health < 0.94f) {
                     g_pendingDamage = std::max(dmgFromHealth, std::min(1.f, g_gearDamage + 0.30f));
                     g_crashConfirmAt = g_clock + 0.25;
+                    if (g_crashFlash) ++g_crashes;
                 }
                 if (g_crashConfirmAt > 0 && g_clock >= g_crashConfirmAt) {
                     if (health < 0.94f) g_gearDamage = std::max(g_gearDamage, g_pendingDamage);
@@ -714,17 +929,29 @@ void KEROSENE_CALL onTick(void*, double dt) {
                 }
             }
             g_prevEngHealth = health;
-            s.engineHealth = health;
-            s.gearDamage = g_gearDamage;
+            s.health = health;
+            s.checkEngine = health < .4f;
+            s.damage = g_gearDamage;
+            s.crashes = g_crashes;
+            // Flat out: the number flickers for a moment when the car reaches its top speed
+            const bool fast = !g_modelIsAirOrSea && safeGround > 15 && safeGround >= g_cachedTopMps / 1.1f * .985f;
+            if (!fast) g_topSince = 0; else if (g_topSince == 0) g_topSince = g_clock;
+            s.atTop = g_topFlicker && fast && g_clock - g_topSince < 2.5;
 
             // Real fuel level via Kerosene's exact VC native (_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL, 4 Hz)
             if (g_showFuel && !g_modelIsBicycle && g_clock >= g_nextFuelCheck) {
                 g_nextFuelCheck = g_clock + 0.25;
                 float fill = 0.f;
                 g_hasFuel = readVehicleFuel(car, fill);
-                if (g_hasFuel) g_fuel = fill;
+                if (g_hasFuel) {
+                    g_fuel = fill;
+                    // How far the rest will go, once enough has been used to tell
+                    if (g_fuelFrom < 0 || fill > g_fuelFrom + .002f) { g_fuelFrom = fill; g_fuelFromMetres = g_tripMetres; }
+                    const double used = g_fuelFrom - fill, driven = g_tripMetres - g_fuelFromMetres;
+                    if (used > .01 && driven > 300) g_rangeMetres = std::min(driven / used * fill, 3e6);
+                }
             }
-            s.showFuel = g_showFuel && !g_modelIsBicycle && (g_hasFuel || s.isElectric);
+            s.showFuel = g_showFuel && !g_modelIsBicycle && (g_hasFuel || s.electric);
             s.fuel = g_fuel;
 
             // Boost: uses REAL VC native nitrous tank (CVehicleECS_C12 +0xA4/+0xA8/+0xAC) when present,
@@ -775,71 +1002,54 @@ void KEROSENE_CALL onTick(void*, double dt) {
         g_started = speedfx::start();
         if (!g_started) { g_failed = true; logInfo("better speedometer: the dial couldn't start"); return; }
     }
+    if (g_hiddenByKey) s.dim = 0;
+    designs::show(wanted.empty() ? designs::choice(kind) : wanted);
     g_last = s;
     speedfx::update(s);
 }
 
 void KEROSENE_CALL onOn(void*, int32_t v) { g_on = v != 0; }
-void KEROSENE_CALL onStyle(void*, int32_t v) { g_style = std::clamp(v, 0, 1); rememberCurrentVehicleLook(); maybePreview(4); }
-void KEROSENE_CALL onTheme(void*, int32_t v) { g_theme = std::clamp(v, 0, speedfx::ThemeCount - 1); rememberCurrentVehicleLook(); maybePreview(5); }
+template <bool* flag> void KEROSENE_CALL onToggle(void*, int32_t v) { *flag = v != 0; }
+template <bool* flag> void KEROSENE_CALL onLook(void*, int32_t v) { *flag = v != 0; maybePreview(4); }
 void KEROSENE_CALL onUnits(void*, int32_t v) { g_units = std::clamp(v, 0, 3); }
-void KEROSENE_CALL onVehBanner(void*, int32_t v) { g_vehBanner = v != 0; }
-void KEROSENE_CALL onAutoKnots(void*, int32_t v) { g_autoKnots = v != 0; }
-void KEROSENE_CALL onAutoTheme(void*, int32_t v) { g_autoTheme = v != 0; }
-void KEROSENE_CALL onLaunchTimer(void*, int32_t v) { g_launchTimer = v != 0; }
-void KEROSENE_CALL onFlightTelemetry(void*, int32_t v) { g_flightTelemetry = v != 0; }
-void KEROSENE_CALL onPerVehicleLooks(void*, int32_t v) { g_perVehicleLooks = v != 0; }
 void KEROSENE_CALL onDial(void*, int32_t v) { g_dial = std::clamp(v, 0, 1); }
 void KEROSENE_CALL onSpeedSource(void*, int32_t v) { g_speedSource = std::clamp(v, 0, 1); }
-void KEROSENE_CALL onAssists(void*, int32_t v) { g_assists = v != 0; }
-void KEROSENE_CALL onSweep(void*, int32_t v) { g_sweep = v != 0; }
-void KEROSENE_CALL onShiftLights(void*, int32_t v) { g_shiftLights = v != 0; maybePreview(4); }
-void KEROSENE_CALL onPerfectShift(void*, int32_t v) { g_perfectShift = v != 0; maybePreview(4); }
-void KEROSENE_CALL onAdaptiveContrast(void*, int32_t v) { g_adaptiveContrast = v != 0; }
-void KEROSENE_CALL onTurnSignals(void*, int32_t v) { g_turnSignals = v != 0; }
-void KEROSENE_CALL onGForceStrength(void*, int32_t v) { g_gforceStrength = std::clamp(v, 0, 250); maybePreview(4); }
-void KEROSENE_CALL onShowFuel(void*, int32_t v) { g_showFuel = v != 0; maybePreview(4); }
-void KEROSENE_CALL onShowNos(void*, int32_t v) { g_showNos = v != 0; maybePreview(4); }
-void KEROSENE_CALL onNosBoost(void*, int32_t v) { g_nosBoost = v != 0; }
-void KEROSENE_CALL onAccent(void*, int32_t v) { g_accent = std::clamp(v, 0, 8); rememberCurrentVehicleLook(); maybePreview(4); }
+void KEROSENE_CALL onColor(void*, int32_t v) { g_color = std::clamp(v, 0, int(std::size(kColorRgb)) - 1); maybePreview(4); }
 void KEROSENE_CALL onOpacity(void*, int32_t v) { g_opacity = std::clamp(v, 20, 100); maybePreview(3); }
-void KEROSENE_CALL onPlace(void*, int32_t v) {
-    g_place = std::clamp(v, 0, 5);
-    if (g_place < 5) {
-        g_x = kPlaceX[g_place];
-        g_y = kPlaceY[g_place];
-        if (g_xItem) g_api->item_set_int(g_api->context, g_xItem, g_x);
-        if (g_yItem) g_api->item_set_int(g_api->context, g_yItem, g_y);
-        maybePreview(5);
-    }
-}
-void KEROSENE_CALL onX(void*, int32_t v) {
-    g_x = std::clamp(v, 0, 100);
-    if (g_clock > 0.5 && g_place != 5) {
-        g_place = 5;
-        if (g_placeItem) g_api->item_set_list(g_api->context, g_placeItem, g_place);
-    }
-    maybePreview(3);
-}
-void KEROSENE_CALL onY(void*, int32_t v) {
-    g_y = std::clamp(v, 0, 100);
-    if (g_clock > 0.5 && g_place != 5) {
-        g_place = 5;
-        if (g_placeItem) g_api->item_set_list(g_api->context, g_placeItem, g_place);
-    }
-    maybePreview(3);
-}
-void KEROSENE_CALL onSize(void*, int32_t v) { g_size = std::clamp(v, 50, 200); maybePreview(3); }
-void KEROSENE_CALL onDialSize(void*, int32_t v) { g_dialSize = std::clamp(v, 70, 120); maybePreview(4); }
-void KEROSENE_CALL onSpeedSize(void*, int32_t v) { g_speedSize = std::clamp(v, 70, 140); maybePreview(4); }
-void KEROSENE_CALL onGearSize(void*, int32_t v) { g_gearSize = std::clamp(v, 70, 140); maybePreview(4); }
-void KEROSENE_CALL onLampsSize(void*, int32_t v) { g_lampsSize = std::clamp(v, 70, 140); maybePreview(4); }
-void KEROSENE_CALL onGaugesSize(void*, int32_t v) { g_gaugesSize = std::clamp(v, 70, 140); maybePreview(4); }
-void KEROSENE_CALL onPreview(void*) { g_previewUntil = g_clock + 6; }
+void KEROSENE_CALL onGForceStrength(void*, int32_t v) { g_gforceStrength = std::clamp(v, 0, 250); maybePreview(4); }
+void KEROSENE_CALL onHideKey(void*, int32_t v) { g_hideKey = std::clamp(v, 0, int(std::size(kHideCodes)) - 1); g_hiddenByKey = false; }
+void KEROSENE_CALL onPreview(void*) { if (g_last.show && g_clock >= g_previewUntil) g_previewKind = g_modelKind; g_previewFrom = g_clock; g_previewUntil = g_clock + 6; }
 void KEROSENE_CALL txtState(void*, char* out, uint32_t cap) {
-    snprintf(out, cap, "%s", g_failed ? "the dial couldn't start (see ViceHook.log)" : gearbox::describe().c_str());
+    snprintf(out, cap, "%s", g_failed ? "the speedometer couldn't start (see ViceHook.log)" : gearbox::describe().c_str());
 }
 void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) { g_previewUntil = 0; }
+
+// Size and place as they were set in 1.0: Kerosene still has them in the add-on's values.ini.
+designs::Before settingsBefore(const char* folder) {
+    designs::Before b;
+    if (!folder[0]) return b;
+    std::ifstream in(std::filesystem::u8path(folder) / "values.ini");
+    const std::pair<const char*, float*> known[] = {{"X", &b.x}, {"Y", &b.y}, {"Size", &b.size}, {"Dial / Bar Size", &b.dial}, {"Speed Size", &b.speed}, {"Gear Size", &b.gear}, {"Icons Size", &b.lamps}};
+    std::string line;
+    while (std::getline(in, line)) for (const auto& k : known) {
+        const std::string key = std::string("Better Speedometer/") + k.first + "=";
+        if (line.compare(0, key.size(), key) == 0) { const float v = std::strtof(line.c_str() + key.size(), nullptr); if (std::isfinite(v) && v >= 0 && v <= 200) *k.second = v; }
+    }
+    return b;
+}
+
+bool inVehicle() { return g_last.show && g_clock >= g_previewUntil && g_car.valid(); }
+int kindNow() { return inVehicle() ? g_modelKind : -1; }
+void previewKind(int kind) {
+    if (kind >= 0) g_previewKind = kind;
+    maybePreview(6);
+}
+bool keepForVehicle(const std::string& id) {
+    if (!g_perVehicleLooks || !inVehicle() || !g_modelKey) return false;
+    g_savedLooks[g_modelKey] = id;
+    savePerVehicleLooks();
+    return true;
+}
 
 }  // namespace
 
@@ -849,7 +1059,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "local.pranav.better-speedometer");
     snprintf(out->name, sizeof out->name, "Better Speedometer");
-    snprintf(out->version, sizeof out->version, "1.0.1");
+    snprintf(out->version, sizeof out->version, "1.1.0");
     return KEROSENE_OK;
 }
 
@@ -862,65 +1072,65 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_nextLogDrain = g_nextVehicleCheck = 0;
     g_last = {};
     g_nextClockCheck = 0; g_nextPadRetry = 0;
+    g_nextWaypointCheck = 0; g_hazardUntil = 0;
+    g_aside = 0; g_asideUntil = g_nextAsideCheck = 0;
     loadVehicleIndex();
     resetVehicleState(Entity{});
+    char dir[1024]{};
+    std::wstring folder;
+    if (api->get_data_dir(c, dir, sizeof dir) >= 0 && dir[0]) folder = std::filesystem::u8path(dir).wstring() + L"designs\\";
+    designs::load(folder, {previewKind, kindNow, keepForVehicle, logInfo}, settingsBefore(dir));
     api->register_tick(c, onTick, nullptr);
     if (KEROSENE_API_HAS(api, subscribe)) api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
 
     const KeroMenu page = api->menu_create(c, "Better Speedometer");
-    api->add_header(c, page, "Speedometer");
-    api->item_set_saved(c, api->add_toggle(c, page, "Enabled", "Shows the speedometer whenever you're in a vehicle. Windowed or borderless mode: it's drawn in its own window over the game.", 1, onOn, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Style", "Analog: a dial with a needle and the speed beside it. Digital: big numbers and an RPM bar.", kStyles, 2, 0, onStyle, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Theme", "Gran Turismo (sweep ribbon & shift LEDs), Cyber (hex HUD), Street (wedge ticks & ramp), Minimal (hypercar), Midnight (backlit neon glow).", kThemes, speedfx::ThemeCount, 0, onTheme, nullptr), 1);
+    auto toggle = [&](const char* label, const char* about, bool on, KeroToggleFn fn) { api->item_set_saved(c, api->add_toggle(c, page, label, about, on, fn, nullptr), 1); };
+    toggle("Enabled", "Shows the speedometer whenever you're in a vehicle. Windowed or borderless mode: it's drawn in its own window over the game.", true, onOn);
+    api->add_action(c, page, "Preview", "Shows it for a few seconds with a pretend drive, also on foot.", onPreview, nullptr);
+    designs::addMenus(api, page);
+
+    api->add_header(c, page, "Numbers and Colors");
     DWORD measure = 0;
     GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&measure), 2);
     g_units = measure == 1 ? 0 : 1;
     api->item_set_saved(c, api->add_list(c, page, "Units", "Miles, kilometres per hour, metres per second, or knots.", kUnits, 4, g_units, onUnits, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Dial Shows", "RPM when available: the needle and bar follow the engine (game build 1.0.2.1); speed otherwise. Always speed: the needle follows your speed.", kDials, 2, 0, onDial, nullptr), 1);
-    api->item_set_saved(c, api->add_list(c, page, "Speed Source", "Ground Speed: true GPS speed. Wheel Speed: driven wheel speed from gearbox & RPM (shows wheelspin on launches/burnouts).", kSpeedSources, 2, 0, onSpeedSource, nullptr), 1);
-
-    api->item_set_saved(c, api->add_list(c, page, "Accent", "The red zone, gear ring and shift arc colour.", kAccents, 9, 0, onAccent, nullptr), 1);
+    toggle("Auto Knots (Air/Sea)", "Shows the speed in knots in boats, planes and helicopters.", true, onToggle<&g_autoKnots>);
+    api->item_set_saved(c, api->add_list(c, page, "Dial Shows", "RPM when available: the gauge follows the engine; the speed otherwise. Always speed: it follows your speed.", kDials, 2, 0, onDial, nullptr), 1);
+    api->item_set_saved(c, api->add_list(c, page, "Speed Source", "Ground Speed: how fast you really go. Wheel Speed: how fast the driven wheels turn, so wheelspin shows.", kSpeedSources, 2, 0, onSpeedSource, nullptr), 1);
+    api->item_set_saved(c, api->add_list(c, page, "Highlight Color", "Replaces the design's own highlight.", kColors, uint32_t(std::size(kColors)), 0, onColor, nullptr), 1);
     api->item_set_saved(c, api->add_int(c, page, "Opacity", "How solid the speedometer is over the game.", 100, 20, 100, 5, "%d%%", onOpacity, nullptr), 1);
+    toggle("Stronger Shadows by Day", "The dark shadows get deeper in daylight, so everything stays readable in the sun.", true, onToggle<&g_dayShadow>);
 
-    api->add_header(c, page, "Placement");
-    g_placeItem = api->add_list(c, page, "Position", "Where it sits. Custom keeps your own X and Y below.", kPlaces, 6, 0, onPlace, nullptr);
-    api->item_set_saved(c, g_placeItem, 1);
-    g_xItem = api->add_int(c, page, "X", "0% is the left edge, 100% the right. Previews while you adjust.", 97, 0, 100, 1, "%d%%", onX, nullptr);
-    api->item_set_saved(c, g_xItem, 1);
-    g_yItem = api->add_int(c, page, "Y", "0% is the top, 100% the bottom. Previews while you adjust.", 95, 0, 100, 1, "%d%%", onY, nullptr);
-    api->item_set_saved(c, g_yItem, 1);
-    api->item_set_saved(c, api->add_int(c, page, "Size", "Master scale for the entire speedometer.", 100, 50, 200, 5, "%d%%", onSize, nullptr), 1);
-    api->add_action(c, page, "Preview", "Shows it for a few seconds with a pretend launch through the gears, also on foot.", onPreview, nullptr);
+    api->add_header(c, page, "Getting Out of the Way");
+    toggle("Move for Calls", "Moves up while a call is shown in the corner, and out of the way of the phone while it's open.", true, onToggle<&g_moveAside>);
+    toggle("Fade When Parked", "Fades to half after standing still for a few seconds.", true, onToggle<&g_parkFade>);
+    toggle("Hide in First Person", "The vehicle's own dashboard is enough there.", false, onToggle<&g_firstPersonHide>);
+    api->item_set_saved(c, api->add_list(c, page, "Hide Key", "Press it to hide the speedometer for a photo, and again to bring it back.", kHideKeys, uint32_t(std::size(kHideKeys)), 0, onHideKey, nullptr), 1);
 
-    api->add_header(c, page, "Element Sizes");
-    api->item_set_saved(c, api->add_int(c, page, "Dial / Bar Size", "Scales the main tachometer dial or digital RPM bar.", 100, 70, 120, 10, "%d%%", onDialSize, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "Speed Size", "Scales the speed numbers and unit label.", 100, 70, 140, 10, "%d%%", onSpeedSize, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "Gear Size", "Scales the gear badge.", 100, 70, 140, 10, "%d%%", onGearSize, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "Icons Size", "Scales the dashboard warning icons (P, ABS, Skid, Off-road, Engine).", 100, 70, 140, 10, "%d%%", onLampsSize, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "Gauges Size", "Scales the fuel / battery and N2O / KERS bars.", 100, 70, 140, 10, "%d%%", onGaugesSize, nullptr), 1);
+    api->add_header(c, page, "Motion");
+    toggle("Ignition Sweep", "The gauge sweeps to the top and back when you get in.", true, onToggle<&g_sweep>);
+    toggle("Shift Lights", "Lights that fill up towards the shift point, then blink faster and faster.", true, onLook<&g_shiftLights>);
+    toggle("Perfect Shift Flash", "The gear flashes green when you shift up at the right moment.", true, onLook<&g_perfectShift>);
+    toggle("Crash Flash", "Everything turns red for a moment after a hard hit.", true, onToggle<&g_crashFlash>);
+    toggle("Top Speed Flicker", "The speed flickers for a moment when you reach the vehicle's top speed.", true, onToggle<&g_topFlicker>);
+    api->item_set_saved(c, api->add_int(c, page, "G-Force Strength", "How much it sways when you speed up, brake and corner (0% = off).", 100, 0, 250, 10, "%d%%", onGForceStrength, nullptr), 1);
 
-    api->add_header(c, page, "Details & Gauges");
-    api->item_set_saved(c, api->add_toggle(c, page, "Ignition Sweep", "The needle sweeps to the top and back when you get in.", 1, onSweep, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Shift Lights", "Sequential shift-light LEDs and redline shift flash cues.", 1, onShiftLights, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Perfect Shift Flash", "Flashes the gear ring emerald green when upshifting inside the optimal 87-97% RPM window.", 1, onPerfectShift, nullptr), 1);
-    api->item_set_saved(c, api->add_int(c, page, "G-Force Strength", "How much the HUD sways under acceleration, braking, and cornering (0% = off).", 100, 0, 250, 10, "%d%%", onGForceStrength, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Adaptive Contrast", "Automatically adjusts the subtle vignette strength based on in-game time of day.", 1, onAdaptiveContrast, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Turn Signals", "Displays blinking HUD indicator arrows synced directly to the vehicle's native turn signals and hazards.", 1, onTurnSignals, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Vehicle Name Banner", "Briefly displays the vehicle's title from Kerosene's vehicle index when you get in.", 1, onVehBanner, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Auto Knots (Air/Sea)", "Automatically displays speed in Knots (KT) and hides car-only lamps in boats, planes, and helicopters.", 1, onAutoKnots, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Auto Theme by Class", "Automatically picks a fitting theme based on vehicle class (Super, Sports, Muscle, EV, etc.).", 0, onAutoTheme, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Per-Vehicle Look", "Remembers your chosen Style, Theme, and Accent separately for each vehicle model.", 0, onPerVehicleLooks, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Launch Timer (0-100 / 0-60)", "Auto-arms at standstill and displays your 0-100 km/h (or 0-60 mph) sprint time.", 1, onLaunchTimer, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Aviation HUD (Planes/Helis)", "Switches to a glass-cockpit flight HUD with Artificial Horizon, Compass, ALT/VS, and Heli Hover Drift.", 1, onFlightTelemetry, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Assist Labels", "Circular dashboard warning lamps: (P) handbrake, (ABS) brake, Skid/TCS, Off-road, and Check Engine.", 1, onAssists, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "Fuel / EV Gauge", "Shows the fuel bar, or the battery in electric cars.", 1, onShowFuel, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "N2O / ERS Gauge", "Shows the N2O bar beside fuel, or the KERS charge in cars with KERS Boost.", 1, onShowNos, nullptr), 1);
-    api->item_set_saved(c, api->add_toggle(c, page, "N2O Boost (L-Shift / LB)", "Hold Left Shift or LB while driving to fire N2O boost; recharges while driving/drifting. Cars with real nitrous or KERS use the game's own.", 1, onNosBoost, nullptr), 1);
+    api->add_header(c, page, "Details");
+    toggle("Waypoint", "An arrow towards your waypoint and how far it is, on designs with a waypoint part.", true, onToggle<&g_showWaypoint>);
+    toggle("Turn Signals", "Arrows that follow the vehicle's own turn signals and hazard lights.", true, onToggle<&g_turnSignals>);
+    toggle("Assist Labels", "The dashboard lamps: handbrake, brakes, sliding, high beams, hazard lights, engine and more.", true, onToggle<&g_assists>);
+    toggle("Fuel / EV Gauge", "The fuel bar, or the battery in electric cars.", true, onLook<&g_showFuel>);
+    toggle("N2O / ERS Gauge", "The nitrous bar, or the KERS charge in cars with KERS Boost.", true, onLook<&g_showNos>);
+    toggle("N2O Boost (L-Shift / LB)", "Hold Left Shift or LB while driving to fire N2O boost; recharges while driving. Cars with real nitrous or KERS use the game's own.", true, onToggle<&g_nosBoost>);
+    toggle("Vehicle Name Banner", "Shows the vehicle's name for a moment when you get in.", true, onToggle<&g_vehBanner>);
+    toggle("Launch Timer (0-100 / 0-60)", "Times your sprint from a standstill to 100 km/h (or 60 mph).", true, onToggle<&g_launchTimer>);
+    toggle("Per-Vehicle Look", "A design you pick while driving is remembered for that one vehicle.", false, onToggle<&g_perVehicleLooks>);
     api->add_info(c, page, "Reading", "What the speedometer gets from your vehicle right now.", txtState, nullptr);
     return KEROSENE_OK;
 }
 
 KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
+    designs::close();
     gearbox::detach();
     speedfx::stop();
     g_api = nullptr;
